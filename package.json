@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.108.1",
     "cheerio": "^1.2.0",
     "cross-env": "^7.0.3",
     "express": "^4.22.2",
