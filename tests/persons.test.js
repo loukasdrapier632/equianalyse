@@ -1,0 +1,141 @@
+import { describe, it, expect } from 'vitest'
+import { balancedJson, nextFlightText, parseGenySearch, parseGenyFiche } from '../server/parsers.mjs'
+import { nameCandidates, pastRides, perfBreakdown, perfWindow } from '../src/services/persons.js'
+import { normHippo, findHippoPath, categoryForDistance } from '../src/components/CordesPanel.jsx'
+
+describe('balancedJson', () => {
+  it('découpe un objet JSON embarqué dans du texte', () => {
+    const txt = 'avant {"a":1,"b":"x}y","c":[1,2]} après'
+    expect(balancedJson(txt, txt.indexOf('{'))).toEqual({ a: 1, b: 'x}y', c: [1, 2] })
+  })
+  it('découpe un tableau avec échappements', () => {
+    const txt = 'x ["a\\"b", {"k":"]"}] y'
+    expect(balancedJson(txt, txt.indexOf('['))).toEqual(['a"b', { k: ']' }])
+  })
+})
+
+describe('nextFlightText', () => {
+  it('réassemble les chunks RSC dans l’ordre', () => {
+    const html = `<script>self.__next_f.push([1,"{\\"performances\\":["])</script>
+      <script>self.__next_f.push([1,"{\\"rang\\":1}]}"])</script>`
+    expect(nextFlightText(html)).toBe('{"performances":[{"rang":1}]}')
+  })
+})
+
+describe('parseGenySearch', () => {
+  const html = `
+    <a href="#" onClick="popUp('fr/jockey/1098538', 'Fiche Jockey', 'jockey');return false;">
+      <strong>Jockey - Clément Lecoeuvre</strong>
+    <a href="#" onClick="popUp('fr/entraineur/1069014', 'Fiche', 'entraineur');return false;">
+      <strong>Entraîneur - Francis-Henri Graffard</strong>
+    <a href="#" onClick="popUp('fr/jockey/1069014', 'Fiche', 'jockey');return false;">
+      <strong>Entraîneur - Doublon Croisé</strong>`
+  it('extrait type, id et nom ; rejette les libellés incohérents', () => {
+    expect(parseGenySearch(html)).toEqual([
+      { kind: 'jockey', id: 1098538, nom: 'Clément Lecoeuvre' },
+      { kind: 'entraineur', id: 1069014, nom: 'Francis-Henri Graffard' },
+    ])
+  })
+})
+
+describe('parseGenyFiche', () => {
+  const perf = {
+    rang: 2, etatParticipation: 'PARTANT', cheval: { nom: 'Poschiavo' },
+    course: { distance: 2000, specialite: 'PLAT', discipline: 'GALOP', typeEtatTerrain: 'BON', corde: 'G', nombrePartants: 12, quintePlus: false, etatCourse: 'ARRIVEE_OFFICIELLE', allocations: { total: 24700 } },
+    reunion: { dateReunion: '2026-06-11', hippodrome: { nom: 'ParisLongchamp' } },
+    poids: 56,
+  }
+  const payload = JSON.stringify({
+    jsonLd: { '@type': 'Person', name: 'Clément Lecoeuvre', jobTitle: 'Jockey' },
+    statistiques: { all: { nbCourses: 907, nbVictoires: 95, reussiteGagne: 10, musique: { musiquePassee: { resume: '0p1p' } } }, top5: null },
+    performances: [perf],
+  })
+  const html = `<script>self.__next_f.push([1,${JSON.stringify(payload)}])</script>`
+
+  it('extrait identité, stats et performances normalisées', () => {
+    const fiche = parseGenyFiche(html)
+    expect(fiche.identity).toEqual({ nom: 'Clément Lecoeuvre', metier: 'Jockey' })
+    expect(fiche.statistiques.all.courses).toBe(907)
+    expect(fiche.statistiques.all.musique).toBe('0p1p')
+    expect(fiche.performances).toHaveLength(1)
+    expect(fiche.performances[0]).toMatchObject({
+      date: '2026-06-11', hippodrome: 'ParisLongchamp', cheval: 'Poschiavo',
+      rang: 2, distance: 2000, terrain: 'BON', poids: 56, allocation: 24700,
+    })
+  })
+  it('replie l’identité sur le <title> des fiches entraîneur (sans jsonLd)', () => {
+    const h = `<title>Profil Francis-Henri Graffard  - Entraîneur, stats &amp; courses | Geny</title>
+      <script>self.__next_f.push([1,"{\\"statistiques\\":{\\"all\\":{\\"nbCourses\\":677}}}"])</script>`
+    const fiche = parseGenyFiche(h)
+    expect(fiche.identity).toEqual({ nom: 'Francis-Henri Graffard', metier: 'Entraîneur' })
+    expect(fiche.statistiques.all.courses).toBe(677)
+  })
+  it('refuse une page sans structure connue', () => {
+    expect(() => parseGenyFiche('<html>rien</html>')).toThrow()
+  })
+})
+
+describe('nameCandidates (noms PMU → requêtes Geny)', () => {
+  it('décline initiales et civilités', () => {
+    expect(nameCandidates('C. LECOEUVRE')).toEqual(['C. LECOEUVRE', 'LECOEUVRE', 'LECOEUVRE'].filter((v, i, a) => a.indexOf(v) === i))
+    expect(nameCandidates('MLLE A. DUPONT')).toContain('DUPONT')
+    expect(nameCandidates('F.-H. Graffard').pop()).toBe('Graffard')
+  })
+})
+
+const rides = [
+  { etat: 'PARTANT', rang: 1, date: '2026-06-01', hippodrome: 'Deauville', distance: 1400, terrain: 'BON', poids: 55 },
+  { etat: 'PARTANT', rang: 3, date: '2026-06-02', hippodrome: 'Deauville', distance: 1600, terrain: 'BON', poids: 57 },
+  { etat: 'PARTANT', rang: 10, date: '2026-06-03', hippodrome: 'Chantilly', distance: 1400, terrain: 'SOUPLE', poids: 55 },
+  { etat: 'NON_PARTANT', rang: 1, date: '2026-06-04', hippodrome: 'Lyon', distance: 2000, terrain: 'BON', poids: 55 },
+]
+
+describe('perfBreakdown', () => {
+  it('ventile par hippodrome (les non-partants sont exclus)', () => {
+    const rows = perfBreakdown(rides, 'hippodrome')
+    expect(rows).toEqual([
+      { label: 'Deauville', courses: 2, victoires: 1, places3: 2, pctV: 50, pctP: 100 },
+      { label: 'Chantilly', courses: 1, victoires: 0, places3: 0, pctV: 0, pctP: 0 },
+    ])
+  })
+  it('ventile par tranches de distance triées', () => {
+    const rows = perfBreakdown(rides, 'distance')
+    expect(rows.map((r) => r.label)).toEqual(['1200-1500m', '1500-1800m'])
+    expect(rows[0].courses).toBe(2)
+  })
+  it('ventile par poids', () => {
+    const rows = perfBreakdown(rides, 'poids')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].label).toBe('54-56 kg')
+  })
+})
+
+describe('pastRides / perfWindow', () => {
+  it('trie les courues par date décroissante et borne la période', () => {
+    expect(pastRides(rides).map((r) => r.date)).toEqual(['2026-06-03', '2026-06-02', '2026-06-01'])
+    expect(perfWindow(rides)).toEqual({ from: '2026-06-01', to: '2026-06-03', n: 3 })
+  })
+})
+
+describe('cordes TurfData (helpers)', () => {
+  it('normalise les noms d’hippodromes PMU', () => {
+    expect(normHippo('Cagnes-sur-Mer')).toBe('cagnessurmer')
+    expect(normHippo('PARISLONGCHAMP')).toBe('parislongchamp')
+  })
+  it('retrouve le path TurfData depuis un nom PMU', () => {
+    const list = [
+      { libelle: 'Deauville', path: 'deauville' },
+      { libelle: 'Cagnes-sur-Mer', path: 'cagnes-sur-mer' },
+    ]
+    expect(findHippoPath(list, 'DEAUVILLE')?.path).toBe('deauville')
+    expect(findHippoPath(list, 'Cagnes sur Mer')?.path).toBe('cagnes-sur-mer')
+    expect(findHippoPath(list, 'Vincennes')).toBeNull()
+  })
+  it('déduit la catégorie de distance', () => {
+    expect(categoryForDistance(1100)).toBe('S')
+    expect(categoryForDistance(1600)).toBe('M')
+    expect(categoryForDistance(1900)).toBe('I')
+    expect(categoryForDistance(2400)).toBe('T')
+    expect(categoryForDistance(3100)).toBe('L')
+  })
+})

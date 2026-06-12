@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-page text-ink font-sans antialiased;
+  }
+}
+
+@layer components {
+  .card { @apply bg-white rounded-xl shadow-card border border-line; }
+  .banner-green {
+    background: linear-gradient(135deg, #0c3a2c 0%, #0f5132 100%);
+    @apply text-white;
+  }
+  .heading { @apply font-display uppercase tracking-wide; }
+  .gold-text { @apply text-gold-deep; }
+  .btn-gold { @apply bg-gold text-ink font-semibold rounded-full px-4 py-2 hover:brightness-95 transition; }
+  .btn-green { @apply bg-green text-white font-semibold rounded-full px-4 py-2 hover:bg-green-deep transition; }
+  .btn-ghost { @apply bg-white border border-line text-ink rounded-full px-4 py-2 hover:bg-page transition; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium; }
+  .input { @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green/30 focus:border-green; }
+  .th { @apply px-3 py-2 text-left text-xs font-semibold text-muted uppercase tracking-wide bg-page; }
+  .td { @apply px-3 py-2 text-sm border-t border-line; }
+  .num-badge { @apply inline-flex h-7 w-7 items-center justify-center rounded-full bg-green text-white text-xs font-bold; }
+}

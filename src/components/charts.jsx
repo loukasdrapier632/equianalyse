@@ -1,0 +1,95 @@
+// Enveloppes Recharts au thème clair Equidia.
+import {
+  ResponsiveContainer, LineChart, Line, BarChart, Bar, XAxis, YAxis,
+  CartesianGrid, Tooltip, RadarChart, PolarGrid, PolarAngleAxis, Radar,
+  ScatterChart, Scatter, ZAxis, Cell,
+} from 'recharts'
+
+const GRID = '#e3e8ef'
+const MUTED = '#5b6878'
+const GREEN = '#0f5132'
+const GOLD = '#f4c430'
+
+const tooltipStyle = {
+  backgroundColor: '#fff', border: `1px solid ${GRID}`, borderRadius: 8,
+  fontSize: 12, color: '#16202e',
+}
+
+// Courbe générique : positions (axe inversé, 1 en haut) ou valeur brute (ELO).
+export function PositionsLine({ data, rawValue = false }) {
+  return (
+    <ResponsiveContainer width="100%" height={220}>
+      <LineChart data={data} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
+        <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
+        <XAxis dataKey="date" tick={{ fontSize: 10, fill: MUTED }} />
+        {rawValue
+          ? <YAxis domain={['dataMin - 20', 'dataMax + 20']} tick={{ fontSize: 10, fill: MUTED }} />
+          : <YAxis reversed domain={[1, 'dataMax']} allowDecimals={false} tick={{ fontSize: 10, fill: MUTED }} />}
+        <Tooltip
+          contentStyle={tooltipStyle}
+          formatter={(v) => (rawValue ? [v, 'ELO'] : [`${v === 1 ? '1er' : v + 'e'}`, 'Position'])}
+          labelFormatter={(l, p) => `${l}${p?.[0]?.payload?.hippodrome ? ' — ' + p[0].payload.hippodrome : ''}`}
+        />
+        <Line type="monotone" dataKey="position" stroke={GREEN} strokeWidth={2} dot={{ r: 3, fill: GOLD, stroke: GREEN }} />
+      </LineChart>
+    </ResponsiveContainer>
+  )
+}
+
+export function Bars({ data, dataKey = 'taux', labelKey = 'label', color = GREEN, height = 200, pct = true }) {
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <BarChart data={data} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
+        <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
+        <XAxis dataKey={labelKey} tick={{ fontSize: 10, fill: MUTED }} interval={0} />
+        <YAxis
+          tick={{ fontSize: 10, fill: MUTED }}
+          domain={pct ? [0, (dataMax) => Math.min(1, Math.max(0.25, dataMax))] : [0, 'auto']}
+          tickFormatter={(v) => (pct ? Math.round(v * 100) + '%' : v)}
+        />
+        <Tooltip
+          contentStyle={tooltipStyle}
+          formatter={(v, name, item) => [
+            pct ? `${Math.round(v * 100)} % (${item?.payload?.victoires ?? '?'}/${item?.payload?.courses ?? '?'})` : v,
+            'Victoires',
+          ]}
+        />
+        <Bar dataKey={dataKey} fill={color} radius={[4, 4, 0, 0]} maxBarSize={42} />
+      </BarChart>
+    </ResponsiveContainer>
+  )
+}
+
+export function ProfileRadar({ data }) {
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <RadarChart data={data} outerRadius="70%">
+        <PolarGrid stroke={GRID} />
+        <PolarAngleAxis dataKey="axe" tick={{ fontSize: 11, fill: MUTED }} />
+        <Radar dataKey="score" stroke={GREEN} fill={GOLD} fillOpacity={0.45} />
+        <Tooltip contentStyle={tooltipStyle} formatter={(v) => [v + ' / 100', 'Profil podium']} />
+      </RadarChart>
+    </ResponsiveContainer>
+  )
+}
+
+export function FormScatter({ data, xLabel = 'Cote PMU' }) {
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <ScatterChart margin={{ top: 8, right: 12, left: -10, bottom: 0 }}>
+        <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
+        <XAxis type="number" dataKey="x" name={xLabel} domain={['dataMin', 'dataMax']} tick={{ fontSize: 10, fill: MUTED }} label={{ value: xLabel, position: 'insideBottom', offset: -2, fontSize: 11, fill: MUTED }} />
+        <YAxis type="number" dataKey="y" name="Forme" domain={[0, 1]} tick={{ fontSize: 10, fill: MUTED }} label={{ value: 'Forme (musique)', angle: -90, position: 'insideLeft', fontSize: 11, fill: MUTED }} />
+        <ZAxis range={[60, 60]} />
+        <Tooltip contentStyle={tooltipStyle} formatter={(v, n) => [Math.round(v * 100) / 100, n]} labelFormatter={() => ''} content={({ payload }) => payload?.length ? (
+          <div style={tooltipStyle} className="px-2 py-1">
+            <b>{payload[0].payload.nom}</b> — {xLabel} {payload[0].payload.x}, forme {Math.round(payload[0].payload.y * 100)}%
+          </div>
+        ) : null} />
+        <Scatter data={data} fill={GREEN}>
+          {data.map((d, i) => <Cell key={i} fill={d.y >= 0.6 ? GOLD : GREEN} />)}
+        </Scatter>
+      </ScatterChart>
+    </ResponsiveContainer>
+  )
+}

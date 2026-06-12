@@ -1,0 +1,11 @@
+# Blueprint Render.com — utilisé au moment du déploiement (pas encore activé).
+services:
+  - type: web
+    name: equianalyse
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: ACCESS_TOKEN
+        sync: false # à définir dans le dashboard Render : le "lien secret"
