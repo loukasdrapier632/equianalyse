@@ -11,7 +11,7 @@
 2. **Thème clair Equidia** : bandeaux vert foncé (#0c3a2c→#0f5132), cartes blanches, or #f4c430, titres Oswald. Fait.
 3. **Zéro donnée inventée** : pas de mockData ; si une source externe échoue → section masquée avec message clair.
 4. **France Galop : abandonné définitivement** (pedigree/gains viennent de PMU `participants`). Ne pas le proposer.
-5. Hébergement cible : **Render.com gratuit + lien secret** (token), **pas encore déployé**. GitHub à créer à ce moment-là. `render.yaml` prêt, middleware ACCESS_TOKEN prêt dans le serveur.
+5. Hébergement : **DÉPLOYÉ le 12/06/2026** sur Render.com gratuit. Dépôt : github.com/loukasdrapier632/equianalyse (privé ; attention, l'utilisateur a plusieurs comptes GitHub — c'est **loukasdrapier632**, pas loukasdrapier2-dev). URL : https://equianalyse.onrender.com — accès par lien secret `?token=…` (valeur dans `.env.token-secret`, hors git, et dans le dashboard Render env ACCESS_TOKEN). Vérifié : 403 sans token, app+PMU+Geny+TurfData OK depuis Render. Plan gratuit = endormissement après 15 min (réveil ~30-60 s).
 6. Données perso (suivis/notes/journal/notations) : localStorage derrière un adapter (`src/services/storage.js`) → **Supabase à brancher au déploiement** pour le multi-appareils.
 7. Priorité n°1 de l'utilisateur : onglet Aujourd'hui.
 
@@ -63,7 +63,7 @@ Tout fonctionne avec données réelles (testé le 12/06) :
 - `tests/` : pmu.test.js, persons.test.js, ui-smoke.test.jsx — 29 tests verts.
 
 ## 5. RESTE À FAIRE (prochaine session)
-1. **Déploiement** quand l'utilisateur le demande : GitHub privé → Render (render.yaml prêt ; build `npm install && npm run build`, start `npm start`, env `ACCESS_TOKEN`) → brancher Supabase dans `storage.js` (les 4 stores passent tous par `loadUser`/`saveUser`).
+1. **Supabase** (sync multi-appareils) : créer le projet Supabase (compte utilisateur requis), puis brancher dans `storage.js` (les 4 stores passent tous par `loadUser`/`saveUser`). Le déploiement Render lui-même est FAIT (cf. §1.5) ; chaque `git push origin main` redéploie automatiquement.
 2. **Question ouverte (posée à l'utilisateur)** : profondeur des stats jockey/entraîneur. Sans compte, Geny plafonne à ~100 perfs. Options si l'utilisateur veut du multi-années façon Turfomania : (a) indexeur PMU incrémental côté serveur (lourd : ~70 req/jour d'historique, à throttler sur des semaines), (b) compte Geny gratuit créé par l'utilisateur + login serveur (fragile, à n'envisager que s'il le demande).
 3. Idées non bloquantes : head-to-head entre partants (calculable depuis les `field` des historiques PMU), classements ELO jockeys/entraîneurs dans Data, code-splitting (bundle 660 kB), PWA mobile.
 3. Pièges environnement : les tâches background PowerShell meurent avec la session → lancer le dev serveur via `Start-Process` détaché ou laisser l'utilisateur le faire. Le panneau Claude Preview ne marche pas (launch.json impossible sur D:\ en lecture seule) → vérifier via Chrome MCP sur http://localhost:5173.
