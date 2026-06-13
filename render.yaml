@@ -10,6 +10,6 @@ services:
       - key: ACCESS_TOKEN
         sync: false # à définir dans le dashboard Render : le "lien secret"
       - key: VITE_SUPABASE_URL
-        value: https://gnvqyttplxmnsoatrykq.supabase.co
+        value: https://aekicuclgwinfcafqnyd.supabase.co
       - key: VITE_SUPABASE_ANON_KEY
-        value: sb_publishable_U1IeaFSGT28akJSXkHXEOQ_W4Magls2
+        value: sb_publishable_6llGFfZmHQscZn1PD5UKYg_VuFakRw6

@@ -32,3 +32,18 @@ create index if not exists idx_pmu_perf_cheval     on pmu_perf (cheval_norm);
 alter table pmu_perf enable row level security;
 drop policy if exists "lecture publique pmu_perf" on pmu_perf;
 create policy "lecture publique pmu_perf" on pmu_perf for select using (true);
+
+
+-- Données personnelles (suivis, notes, journal, notations) — sync multi-appareils.
+-- Écrit/lu par le client via la clé anon (storage.js, upsert onConflict=key).
+-- L'app est protégée par un lien secret (?token=), donc lecture+écriture anon assumées.
+create table if not exists ea2_user_data (
+  key        text primary key,
+  value      jsonb,
+  updated_at timestamptz default now()
+);
+
+alter table ea2_user_data enable row level security;
+drop policy if exists "acces anon ea2_user_data" on ea2_user_data;
+create policy "acces anon ea2_user_data" on ea2_user_data
+  for all using (true) with check (true);
