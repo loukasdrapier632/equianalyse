@@ -10,6 +10,7 @@ import { euros, ordinal } from '../utils/format.js'
 import { useApp } from './AppContext.jsx'
 import { Section, Spinner, EmptyState, PosBadge, Badge } from './ui.jsx'
 import { PositionsLine, Bars, ProfileRadar } from './charts.jsx'
+import DeepHistory from './DeepHistory.jsx'
 
 export default function HorseSheet({ nom, perfCtx }) {
   const { pop, push } = useApp()
@@ -122,6 +123,9 @@ export default function HorseSheet({ nom, perfCtx }) {
 
           {/* Historique réel */}
           <HistoryTable hist={hist} loading={loading} nom={nom} push={push} />
+
+          {/* Historique profond depuis notre index PMU (Supabase) */}
+          <DeepHistory kind="cheval" name={nom} />
 
           {/* Graphiques (calculés sur l'historique réel PMU) */}
           {stats.courses > 0 && (

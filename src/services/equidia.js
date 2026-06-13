@@ -10,3 +10,6 @@ export function equidiaCourseUrl(pmuDate, R, C) {
 export function equidiaSearchUrl(query) {
   return `https://www.equidia.fr/recherche?q=${encodeURIComponent(query)}`
 }
+
+// « Le Grand Direct » Equidia : direct multiplex des courses du jour.
+export const EQUIDIA_GRAND_DIRECT = 'https://www.equidia.fr/direct'

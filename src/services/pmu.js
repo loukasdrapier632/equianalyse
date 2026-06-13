@@ -120,6 +120,43 @@ export function flattenProgramme(prog) {
   return { reunions, courses }
 }
 
+// Météo RÉELLE PMU (niveau réunion : prévision du bulletin de course).
+export function normMeteo(m) {
+  if (!m) return null
+  return {
+    datePrevision: m.datePrevision || null,
+    cielCourt: m.nebulositeLibelleCourt || '',
+    cielLong: m.nebulositeLibelleLong || '',
+    code: m.nebulositeCode || '',
+    temperature: m.temperature ?? null,
+    vent: m.forceVent ?? null,
+    directionVent: m.directionVent || '',
+  }
+}
+
+// Récupère la météo de la réunion R dans un programme PMU déjà chargé.
+export function reunionMeteo(prog, R) {
+  const r = (prog?.programme?.reunions || []).find((x) => x.numOfficiel === R)
+  return normMeteo(r?.meteo)
+}
+
+// État du terrain RÉEL (galop) : pénétromètre + type de piste, depuis le détail de course.
+// En trot le pénétromètre est absent : on renvoie null si rien d'exploitable.
+export function normTerrain(courseDetail) {
+  if (!courseDetail) return null
+  const p = courseDetail.penetrometre
+  const typePiste = courseDetail.typePiste || null
+  if (!p?.intitule && !typePiste) return null
+  return {
+    intitule: p?.intitule || null,
+    valeur: p?.valeurMesure || null,
+    heureMesure: p?.heureMesure || null,
+    commentaire: p?.commentaire || '',
+    typePiste,
+    corde: courseDetail.corde || null,
+  }
+}
+
 // Normalise un partant (champs hétérogènes trot/galop).
 export function normParticipant(p) {
   const direct = p.dernierRapportDirect?.rapport ?? null
@@ -140,7 +177,41 @@ export function normParticipant(p) {
     robe: lbl(p.robe),
     statut: p.statut || '',
     nonPartant: p.statut === 'NON_PARTANT',
+    // Équipement / changements déclarés (réels PMU).
+    oeilleres: p.oeilleres || '',
+    deferre: p.deferre || '',
+    driverChange: !!p.driverChange,
+    inedit: !!p.indicateurInedit,
   }
+}
+
+// Libellés FR de la ferrure trot (champ `deferre` : DEFERRE/REFERRE/PROTEGE × pieds).
+function prettyFerrure(v) {
+  const m = String(v || '').match(/^(DEFERRE|REFERRE|PROTEGE)_(ANTERIEURS_POSTERIEURS|ANTERIEURS|POSTERIEURS)$/)
+  if (!m) return null
+  const verbe = { DEFERRE: 'Déferré', REFERRE: 'Referré', PROTEGE: 'Protégé' }[m[1]]
+  const pieds = { ANTERIEURS: 'antérieurs', POSTERIEURS: 'postérieurs', ANTERIEURS_POSTERIEURS: '4 pieds' }[m[2]]
+  return `${verbe} ${pieds}`
+}
+
+const OEILLERES_LBL = {
+  OEILLERES_AUSTRALIENNES: 'Œillères australiennes',
+  OEILLERES_CLASSIQUES: 'Œillères',
+}
+
+// Pastilles d'équipement / dernière minute (toutes basées sur des champs PMU réels).
+// PMU ne publie pas l'historique d'équipement : on ne peut PAS affirmer "1ère fois",
+// donc on montre l'état actuel + l'inédit (1er engagement) + le changement de jockey.
+export function equipementChips(p) {
+  const out = []
+  if (p.inedit) out.push({ label: 'Inédit', title: 'Premier engagement en carrière', strong: true })
+  if (p.oeilleres && p.oeilleres !== 'SANS_OEILLERES') {
+    out.push({ label: OEILLERES_LBL[p.oeilleres] || 'Œillères', title: 'Port d’œillères déclaré', strong: false })
+  }
+  const ferr = prettyFerrure(p.deferre)
+  if (ferr) out.push({ label: ferr, title: 'Ferrure déclarée', strong: /^Déferré/.test(ferr) })
+  if (p.driverChange) out.push({ label: 'Chgt jockey', title: 'Changement de jockey/driver de dernière minute', strong: true })
+  return out
 }
 
 // Ordre d'arrivée PMU ([[1],[5],...] ou [{numPmu}…]) -> [{position, num}].

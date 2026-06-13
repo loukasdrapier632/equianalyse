@@ -3,13 +3,28 @@
 @tailwind utilities;
 
 @layer base {
+  /* Couleurs structurelles en variables (canaux RGB séparés pour <alpha-value>). */
+  :root {
+    --c-page: 238 241 245;    /* #eef1f5 */
+    --c-ink: 22 32 46;        /* #16202e */
+    --c-muted: 91 104 120;    /* #5b6878 */
+    --c-line: 227 232 239;    /* #e3e8ef */
+    --c-surface: 255 255 255; /* blanc */
+  }
+  .dark {
+    --c-page: 15 20 28;       /* ardoise profonde */
+    --c-ink: 226 232 240;     /* texte clair */
+    --c-muted: 148 163 184;
+    --c-line: 39 50 66;
+    --c-surface: 24 33 47;    /* carte sombre */
+  }
   body {
     @apply bg-page text-ink font-sans antialiased;
   }
 }
 
 @layer components {
-  .card { @apply bg-white rounded-xl shadow-card border border-line; }
+  .card { @apply bg-surface rounded-xl shadow-card border border-line; }
   .banner-green {
     background: linear-gradient(135deg, #0c3a2c 0%, #0f5132 100%);
     @apply text-white;
@@ -18,10 +33,21 @@
   .gold-text { @apply text-gold-deep; }
   .btn-gold { @apply bg-gold text-ink font-semibold rounded-full px-4 py-2 hover:brightness-95 transition; }
   .btn-green { @apply bg-green text-white font-semibold rounded-full px-4 py-2 hover:bg-green-deep transition; }
-  .btn-ghost { @apply bg-white border border-line text-ink rounded-full px-4 py-2 hover:bg-page transition; }
+  .btn-ghost { @apply bg-surface border border-line text-ink rounded-full px-4 py-2 hover:bg-page transition; }
   .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium; }
-  .input { @apply w-full rounded-lg border border-line bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green/30 focus:border-green; }
+  .input { @apply w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green/30 focus:border-green; }
   .th { @apply px-3 py-2 text-left text-xs font-semibold text-muted uppercase tracking-wide bg-page; }
   .td { @apply px-3 py-2 text-sm border-t border-line; }
   .num-badge { @apply inline-flex h-7 w-7 items-center justify-center rounded-full bg-green text-white text-xs font-bold; }
 }
+
+/* Surcharges sombres : remonter les verts/ors sombres devenus illisibles sur fond foncé.
+   La double classe (.dark .x) l'emporte en spécificité, sans toucher le thème clair. */
+.dark .gold-text { color: #f4c430; }
+.dark .text-green-deep { color: #5fd0a0; }
+.dark .text-green { color: #2fb886; }
+.dark .bg-green-soft { background-color: rgba(25, 195, 125, 0.14); }
+.dark .bg-gold-soft { background-color: rgba(244, 196, 48, 0.14); }
+.dark .text-rose-700, .dark .text-rose-800 { color: #fb7185; }
+.dark .bg-rose-50 { background-color: rgba(244, 63, 94, 0.14); }
+.dark .border-rose-200 { border-color: rgba(244, 63, 94, 0.35); }

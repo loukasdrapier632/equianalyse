@@ -77,6 +77,39 @@ export function formScore(history) {
   return sum / weight
 }
 
+// Détection de réapparition (« rentrée ») : nombre de jours depuis la dernière
+// course réelle avant raceDateIso (YYYY-MM-DD), + bilan du cheval sur ses
+// précédentes rentrées. 100% calculé sur l'historique PMU réel.
+const SEUIL_RENTREE = 60 // jours sans courir au-delà desquels on parle de rentrée
+
+export function layoffInfo(history, raceDateIso) {
+  const played = (history || []).filter((h) => h.iso)
+  if (!played.length || !raceDateIso) return null
+  const ref = new Date(raceDateIso)
+  const past = played
+    .filter((h) => new Date(h.iso) < ref)
+    .sort((a, b) => b.iso.localeCompare(a.iso))
+  if (!past.length) return null
+  const days = Math.round((ref - new Date(past[0].iso)) / 864e5)
+  // Bilan sur les rentrées passées : course dont le précédent écart dépasse le seuil.
+  const chrono = [...played].sort((a, b) => a.iso.localeCompare(b.iso))
+  let runs = 0, wins = 0, podiums = 0
+  for (let i = 1; i < chrono.length; i++) {
+    const gap = Math.round((new Date(chrono[i].iso) - new Date(chrono[i - 1].iso)) / 864e5)
+    if (gap > SEUIL_RENTREE && chrono[i].position != null) {
+      runs++
+      if (chrono[i].position === 1) wins++
+      if (chrono[i].position <= 3) podiums++
+    }
+  }
+  return {
+    days,
+    lastDate: past[0].date,
+    isReappearance: days > SEUIL_RENTREE,
+    record: runs ? { runs, wins, podiums } : null,
+  }
+}
+
 // Musique PMU ("9p2p9p6p(25)9p") -> score de forme 0-1 (positions réelles publiées).
 export function musiqueScore(musique) {
   if (!musique) return null

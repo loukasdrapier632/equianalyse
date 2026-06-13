@@ -3,9 +3,10 @@
 // Source unique : geny.com (sans compte). Période couverte affichée honnêtement.
 import { useEffect, useMemo, useState } from 'react'
 import { genyFiche, genyJockeyListes } from '../services/external.js'
-import { resolvePerson, pastRides, perfBreakdown, perfWindow, terrainLabel } from '../services/persons.js'
+import { resolveCandidates, pastRides, perfBreakdown, perfWindow, terrainLabel } from '../services/persons.js'
 import { useApp } from './AppContext.jsx'
 import { Section, Spinner, EmptyState, Badge, PosBadge } from './ui.jsx'
+import DeepHistory from './DeepHistory.jsx'
 
 const dShort = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—')
 
@@ -23,19 +24,26 @@ export default function PersonSheet({ personKind, nom, genyId }) {
     setFiche(null)
     setFailed(null)
     async function load() {
-      let person = genyId ? { id: genyId, nom } : null
-      if (!person) {
-        person = await resolvePerson(personKind, nom)
-        if (dead) return
-        if (!person) { setFailed(`« ${nom} » introuvable dans l'annuaire Geny.`); return }
-        setResolved(person)
-      }
-      const f = await genyFiche(personKind, person.id)
+      // Candidats Geny (nom de famille validé). Geny héberge des doublons dont
+      // des fiches VIDES (0 course) : on essaie les candidats et on garde celle
+      // qui a réellement des données ; sinon la 1re disponible (état honnête).
+      const candidates = genyId ? [{ id: genyId, nom }] : await resolveCandidates(personKind, nom)
       if (dead) return
-      if (!f.available) { setFailed(`Fiche Geny indisponible (${f.reason}).`); return }
-      setFiche(f)
+      if (!candidates.length) { setFailed(`« ${nom} » introuvable dans l'annuaire Geny.`); return }
+      let chosen = null
+      for (const c of candidates.slice(0, 3)) {
+        const f = await genyFiche(personKind, c.id)
+        if (dead) return
+        if (!f?.available) continue
+        if (!chosen) chosen = { person: c, fiche: f } // repli : 1re fiche dispo
+        const hasData = (f.statistiques?.all?.courses || 0) > 0 || (f.performances?.length || 0) > 0
+        if (hasData) { chosen = { person: c, fiche: f }; break }
+      }
+      if (!chosen) { setFailed(`Fiche Geny indisponible pour « ${nom} ».`); return }
+      setResolved(chosen.person)
+      setFiche(chosen.fiche)
       if (personKind === 'jockey') {
-        genyJockeyListes(person.id).then((l) => !dead && l.available && setListes(l))
+        genyJockeyListes(chosen.person.id).then((l) => !dead && l.available && setListes(l))
       }
     }
     load().catch((e) => !dead && setFailed(String(e.message || e)))
@@ -73,6 +81,8 @@ export default function PersonSheet({ personKind, nom, genyId }) {
           </div>
         )}
       </div>
+
+      <DeepHistory kind={personKind} name={nom} />
 
       {fiche?.performances?.length > 0 && (
         <BreakdownSection rides={rides} period={period} personKind={personKind} />

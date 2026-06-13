@@ -1,14 +1,17 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
+  darkMode: 'class',
   theme: {
     extend: {
       colors: {
-        // Palette Equidia : fond clair, bandeaux vert foncé, accents or.
-        page: '#eef1f5',
-        ink: '#16202e',
-        muted: '#5b6878',
-        line: '#e3e8ef',
+        // Palette Equidia. Les couleurs structurelles (fond/texte/bordures/surface)
+        // passent par des variables CSS pour basculer clair/sombre (cf. index.css).
+        page: 'rgb(var(--c-page) / <alpha-value>)',
+        ink: 'rgb(var(--c-ink) / <alpha-value>)',
+        muted: 'rgb(var(--c-muted) / <alpha-value>)',
+        line: 'rgb(var(--c-line) / <alpha-value>)',
+        surface: 'rgb(var(--c-surface) / <alpha-value>)',
         green: {
           DEFAULT: '#0f5132',
           deep: '#0c3a2c',

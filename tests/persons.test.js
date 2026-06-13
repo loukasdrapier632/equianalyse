@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { balancedJson, nextFlightText, parseGenySearch, parseGenyFiche } from '../server/parsers.mjs'
-import { nameCandidates, pastRides, perfBreakdown, perfWindow } from '../src/services/persons.js'
+import { nameCandidates, parsePmuName, pastRides, perfBreakdown, perfWindow } from '../src/services/persons.js'
 import { normHippo, findHippoPath, categoryForDistance } from '../src/components/CordesPanel.jsx'
 
 describe('balancedJson', () => {
@@ -80,6 +80,19 @@ describe('nameCandidates (noms PMU → requêtes Geny)', () => {
     expect(nameCandidates('C. LECOEUVRE')).toEqual(['C. LECOEUVRE', 'LECOEUVRE', 'LECOEUVRE'].filter((v, i, a) => a.indexOf(v) === i))
     expect(nameCandidates('MLLE A. DUPONT')).toContain('DUPONT')
     expect(nameCandidates('F.-H. Graffard').pop()).toBe('Graffard')
+  })
+})
+
+describe('parsePmuName (initiale + nom de famille, suffixes (S))', () => {
+  it('gère le format galop initiale.NOM avec suffixe (S)', () => {
+    expect(parsePmuName('G.MOSSE (S)')).toEqual({ initial: 'G', lastname: 'MOSSE', full: 'MOSSE' })
+    expect(parsePmuName('C.SOUMILLON')).toEqual({ initial: 'C', lastname: 'SOUMILLON', full: 'SOUMILLON' })
+  })
+  it('gère civilités, initiales composées et associations', () => {
+    expect(parsePmuName('MLLE A. DUPONT').lastname).toBe('DUPONT')
+    expect(parsePmuName('F.-H. Graffard').lastname).toBe('Graffard')
+    expect(parsePmuName('CLEMENT & HERMANS (S)').lastname).toBe('HERMANS')
+    expect(parsePmuName('CLEMENT & HERMANS (S)').initial).toBe(null)
   })
 })
 

@@ -14,14 +14,62 @@ export function nameCandidates(pmuName) {
   return [...new Set([clean, noInitials, lastWord].filter((s) => s && s.length >= 2))]
 }
 
-export async function resolvePerson(kind, pmuName) {
-  for (const q of nameCandidates(pmuName)) {
+// Normalise un nom pour comparaison robuste (sans accents, casse, ponctuation).
+function normName(s) {
+  return String(s || '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/[^a-z\s&-]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+// Décompose un nom PMU (« G.MOSSE (S) », « C.SOUMILLON », « MLLE A. DUPONT »,
+// « F.-H. Graffard », « CLEMENT & HERMANS (S) ») en { initial, lastname, full }.
+// On retire les suffixes entre parenthèses (ex. « (S) ») et les civilités.
+export function parsePmuName(pmuName) {
+  const s = String(pmuName || '')
+    .replace(/\([^)]*\)/g, ' ')              // (S), (P)…
+    .replace(/\b(MME|MLLE|MR)\b\.?/gi, ' ')  // civilités (M. = initiale, pas Monsieur)
+    .replace(/\s+/g, ' ').trim()
+  const initialMatch = s.match(/^([A-Za-zÀ-Ü])\./)
+  const initial = initialMatch ? initialMatch[1] : null
+  // Retire les initiales en tête (X. , X.- , X. Y.) ; le reste = prénom?/nom.
+  const rest = s.replace(/^([A-Za-zÀ-Ü]\.[-\s]*)+/, '').trim() || s
+  const tokens = rest.split(/\s+/).filter((t) => t && t !== '&')
+  const lastname = tokens.length ? tokens[tokens.length - 1] : rest
+  return { initial, lastname, full: rest }
+}
+
+// Résout un nom PMU en LISTE de candidats Geny, classés. On exige une
+// correspondance EXACTE du nom de famille (la recherche Geny est phonétique et
+// renvoie des quasi-homonymes : Mottier→Rottier/Cottier/Mortier…), l'initiale
+// concordante passant en tête. En l'absence de candidat du bon métier, on tente
+// l'autre métier (Geny réutilise le même id pour jockey et entraîneur).
+export async function resolveCandidates(kind, pmuName) {
+  const { initial, lastname, full } = parsePmuName(pmuName)
+  const queries = [...new Set([lastname, full].filter((q) => q && q.length >= 2))]
+  const targetLast = normName(lastname)
+  const targetInit = initial ? normName(initial) : null
+  const seen = new Set()
+  const sameKind = []
+  const otherKind = []
+  for (const q of queries) {
     const res = await genySearch(q)
-    if (!res.available) continue
-    const hits = (res.results || []).filter((r) => r.kind === kind)
-    if (hits.length) return hits[0]
+    if (!res?.available) continue
+    for (const r of res.results || []) {
+      const dedupe = `${r.kind}:${r.id}`
+      if (seen.has(dedupe)) continue
+      seen.add(dedupe)
+      const tokens = normName(r.nom).split(' ')
+      if (tokens[tokens.length - 1] !== targetLast) continue // refuse les approximations
+      const initOk = !!targetInit && normName(r.nom)[0] === targetInit
+      ;(r.kind === kind ? sameKind : otherKind).push({ id: r.id, nom: r.nom, kind: r.kind, initOk })
+    }
   }
-  return null
+  const rank = (arr) => arr.sort((a, b) => (b.initOk ? 1 : 0) - (a.initOk ? 1 : 0))
+  return [...rank(sameKind), ...rank(otherKind)]
+}
+
+export async function resolvePerson(kind, pmuName) {
+  return (await resolveCandidates(kind, pmuName))[0] || null
 }
 
 // Participation comptabilisable : courue (rang publié ≥ 1 — Geny publie les

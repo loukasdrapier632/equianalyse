@@ -8,11 +8,13 @@ import PersonSheet from './components/PersonSheet.jsx'
 import ArchivedRace from './components/ArchivedRace.jsx'
 import Today from './tabs/Today.jsx'
 import Search from './tabs/Search.jsx'
+import BaisseCote from './tabs/BaisseCote.jsx'
+import Media from './tabs/Media.jsx'
 import Journal from './tabs/Journal.jsx'
 import Archives from './tabs/Archives.jsx'
 import Data from './tabs/Data.jsx'
 
-const TABS = { aujourdhui: Today, recherche: Search, journal: Journal, archives: Archives, data: Data }
+const TABS = { aujourdhui: Today, recherche: Search, baisses: BaisseCote, media: Media, journal: Journal, archives: Archives, data: Data }
 
 function Main() {
   const { tab, stack } = useApp()

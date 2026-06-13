@@ -7,6 +7,7 @@ export const TTL = {
   BZH: 6 * 3600e3,
   TURFDATA: 12 * 3600e3,  // cordes : mises à jour rares
   GENY: 3600e3,           // fiches personnes : stats du jour
+  MEDIA: 30 * 60e3,       // actualités/pronostics presse : 30 min
 }
 
 const PREFIX = 'ea2:'

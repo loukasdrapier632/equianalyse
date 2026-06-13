@@ -1,0 +1,34 @@
+-- EquiAnalyse — index d'historique PMU (alimenté par server/indexer.mjs).
+-- À exécuter une fois dans Supabase : SQL Editor → coller → Run.
+
+create table if not exists pmu_perf (
+  date            date    not null,
+  r               int     not null,   -- numéro de réunion (R)
+  c               int     not null,   -- numéro de course (C)
+  num             int     not null,   -- numéro PMU du partant
+  hippodrome      text,
+  pays            text,
+  discipline      text,
+  distance        int,
+  cheval          text,
+  cheval_norm     text,               -- nom normalisé (sans accents/casse) pour la recherche
+  jockey          text,
+  jockey_norm     text,
+  entraineur      text,
+  entraineur_norm text,
+  rang            int,                -- place d'arrivée (null = non placé/non partant)
+  cote            numeric,
+  nb_partants     int,
+  primary key (date, r, c, num)
+);
+
+-- Index de lecture par personne / cheval (requêtes des fiches).
+create index if not exists idx_pmu_perf_jockey     on pmu_perf (jockey_norm);
+create index if not exists idx_pmu_perf_entraineur on pmu_perf (entraineur_norm);
+create index if not exists idx_pmu_perf_cheval     on pmu_perf (cheval_norm);
+
+-- Lecture publique via la clé anon (l'app n'affiche que des résultats publics PMU) ;
+-- l'écriture passe par la clé service_role de l'indexeur (qui contourne la RLS).
+alter table pmu_perf enable row level security;
+drop policy if exists "lecture publique pmu_perf" on pmu_perf;
+create policy "lecture publique pmu_perf" on pmu_perf for select using (true);

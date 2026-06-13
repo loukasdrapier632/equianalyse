@@ -24,6 +24,24 @@ export function recordOdds(pmuDate, R, C, parts) {
   saveUser('odds', snaps)
 }
 
+// Série complète des relevés de cote observés pour un partant (depuis l'ouverture
+// de l'app sur cette course) : [{ts, cote}]. Sert aux sparklines.
+export function oddsHistory(pmuDate, R, C, num) {
+  return snaps[key(pmuDate, R, C)]?.nums?.[num] || []
+}
+
+// Classe les partants par ampleur de mouvement de cote (baisse = argent qui arrive).
+// Retourne au plus topN partants ayant bougé, triés par |delta| décroissant.
+export function oddsMovers(pmuDate, R, C, parts, topN = 4) {
+  const out = []
+  for (const p of parts || []) {
+    if (p.nonPartant) continue
+    const mv = oddsMovement(pmuDate, R, C, p.num, p.cote)
+    if (mv) out.push({ num: p.num, nom: p.nom, cote: p.cote, ...mv })
+  }
+  return out.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0, topN)
+}
+
 export function oddsMovement(pmuDate, R, C, num, currentCote) {
   const hist = snaps[key(pmuDate, R, C)]?.nums?.[num] || []
   if (hist.length < 2 || currentCote == null) return null

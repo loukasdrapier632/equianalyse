@@ -25,7 +25,7 @@ export default function WatchlistPanel() {
   return (
     <div className="fixed inset-0 z-50 flex justify-end" onClick={() => setWatchlistOpen(false)}>
       <div className="absolute inset-0 bg-ink/30" />
-      <aside className="relative w-full max-w-sm bg-white h-full shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <aside className="relative w-full max-w-sm bg-surface h-full shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="banner-green px-4 py-3 flex items-center justify-between">
           <h2 className="heading text-lg">🔖 Mes chevaux suivis</h2>
           <button onClick={() => setWatchlistOpen(false)} className="text-white/80 hover:text-white text-xl">✕</button>

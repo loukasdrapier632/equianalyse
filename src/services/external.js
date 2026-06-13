@@ -54,3 +54,7 @@ export const genyFiche = (kind, id) =>
 
 export const genyJockeyListes = (id) =>
   getJson(`/api/geny/jockey/${id}/listes`, `geny:listes:${id}`, TTL.GENY)
+
+// Média : actualités & pronostics presse (Equidia).
+export const mediaEquidia = () =>
+  getJson('/api/media/equidia', 'media:equidia', TTL.MEDIA)

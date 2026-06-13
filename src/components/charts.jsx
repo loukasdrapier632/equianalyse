@@ -36,6 +36,26 @@ export function PositionsLine({ data, rawValue = false }) {
   )
 }
 
+// Sparkline d'évolution de cote (relevés réels). direction colore la courbe :
+// baisse (cheval joué) = vert, hausse = rose.
+export function OddsSparkline({ data, direction, height = 48 }) {
+  const color = direction === 'down' ? '#19c37d' : direction === 'up' ? '#fb7185' : MUTED
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={data} margin={{ top: 4, right: 6, left: 6, bottom: 0 }}>
+        <YAxis hide domain={['dataMin', 'dataMax']} />
+        <Tooltip
+          contentStyle={tooltipStyle}
+          formatter={(v) => [v, 'Cote']}
+          labelFormatter={(_, p) =>
+            p?.[0] ? new Date(p[0].payload.ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''}
+        />
+        <Line type="monotone" dataKey="cote" stroke={color} strokeWidth={2} dot={{ r: 2, fill: color }} />
+      </LineChart>
+    </ResponsiveContainer>
+  )
+}
+
 export function Bars({ data, dataKey = 'taux', labelKey = 'label', color = GREEN, height = 200, pct = true }) {
   return (
     <ResponsiveContainer width="100%" height={height}>

@@ -245,8 +245,25 @@ app.get('/api/geny/search', async (req, res) => {
   const q = String(req.query.q || '').trim()
   if (q.length < 2) return res.status(400).json({ error: 'q trop court' })
   try {
-    const html = await fetchUpstream(`https://www.geny.com/recherche?q=${encodeURIComponent(q)}`, { json: false, ttl: 24 * 3600e3 })
-    res.json({ available: true, source: 'geny.com', results: parseGenySearch(html) })
+    // La recherche Geny est PAGINÉE (&p=2,3…) : un nom recherché par nom de
+    // famille peut être noyé en page 2/3 (ex. « Mottier »). On agrège plusieurs
+    // pages jusqu'à une page vide (max 4), en dédupliquant par métier+id.
+    const enc = encodeURIComponent(q)
+    const seen = new Set()
+    const results = []
+    for (let p = 1; p <= 4; p++) {
+      let html
+      try {
+        html = await fetchUpstream(`https://www.geny.com/recherche?q=${enc}${p > 1 ? `&p=${p}` : ''}`, { json: false, ttl: 24 * 3600e3 })
+      } catch { break }
+      const page = parseGenySearch(html)
+      if (!page.length) break // plus de résultats au-delà
+      for (const r of page) {
+        const k = `${r.kind}:${r.id}`
+        if (!seen.has(k)) { seen.add(k); results.push(r) }
+      }
+    }
+    res.json({ available: true, source: 'geny.com', results })
   } catch (e) {
     unavailable(res, 'geny.com', e)
   }
@@ -285,6 +302,38 @@ app.get('/api/geny/jockey/:id/listes', async (req, res) => {
     res.json({ available: true, source: 'geny.com', chevaux: lc || [], entraineurs: le || [], partants: lp || [] })
   } catch (e) {
     unavailable(res, 'geny.com', e)
+  }
+})
+
+// --- Média : actualités & pronostics presse (Equidia, HTML rendu serveur) ------
+// Equidia /actualites couvre l'actu ET les analyses/pronostics presse en français.
+// Source fragile par nature (structure de page) : échec -> available:false, masqué côté UI.
+app.get('/api/media/equidia', async (req, res) => {
+  try {
+    const html = await fetchUpstream('https://www.equidia.fr/actualites', { json: false, ttl: 30 * 60e3 })
+    const $ = cheerioLoad(html)
+    const seen = new Set()
+    const articles = []
+    $('a[href*="/articles/"]').each((_, a) => {
+      const href = $(a).attr('href')
+      if (!href || seen.has(href)) return
+      const titre = $(a).text().replace(/\s+/g, ' ').trim()
+      if (titre.length < 12) return // ignore liens vides / "lire la suite" / pagination
+      seen.add(href)
+      const $card = $(a).closest('article')
+      const img = $card.find('img').first().attr('src') || $(a).find('img').first().attr('src') || ''
+      const categorie = ($card.find('[class*="categ"],[class*="tag"]').first().text() || '').replace(/\s+/g, ' ').trim()
+      articles.push({
+        titre,
+        lien: href.startsWith('http') ? href : 'https://www.equidia.fr' + href,
+        image: img.startsWith('http') ? img : null,
+        categorie: categorie || null,
+      })
+    })
+    if (!articles.length) throw new Error('aucun article détecté (structure de page changée ?)')
+    res.json({ available: true, source: 'equidia.fr', fetchedAt: new Date().toISOString(), articles: articles.slice(0, 24) })
+  } catch (e) {
+    unavailable(res, 'equidia.fr', e)
   }
 })
 
