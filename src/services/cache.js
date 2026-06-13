@@ -4,6 +4,7 @@ export const TTL = {
   PROGRAMME: 2 * 60e3,        // programme du jour : 2 min (polling cotes)
   RESULTS: Infinity,          // résultats définitifs : illimité
   TURFOSTATS: 24 * 3600e3,
+  TURFOSTATS_COURSE: 10 * 60e3, // course galop (prono IA, keyrace, cote estimée) : 10 min
   BZH: 6 * 3600e3,
   TURFDATA: 12 * 3600e3,  // cordes : mises à jour rares
   GENY: 3600e3,           // fiches personnes : stats du jour

@@ -2,6 +2,7 @@
 // Contrat : { available: boolean, ... }. Si available=false, l'UI MASQUE la
 // section avec un message — on n'invente jamais de données.
 import { cacheGet, cacheSet, TTL } from './cache.js'
+import { pmuToIso } from '../utils/dates.js'
 
 async function getJson(path, cacheKey, ttl) {
   const hit = cacheGet(cacheKey)
@@ -22,6 +23,11 @@ async function getJson(path, cacheKey, ttl) {
 export const bzhCourse = (pmuDate, R, C) =>
   getJson(`/api/bzh/course/${pmuDate}/R${R}C${C}`, `bzh1:${pmuDate}:R${R}C${C}`, TTL.BZH)
 
+// Notes « Avant course » Equidia (analysis_horse par cheval) pour une course.
+// Mapping R/C identique à PMU ; ne couvre que les courses éditorialisées.
+export const equidiaNotes = (pmuDate, R, C) =>
+  getJson(`/api/equidia/notes/${pmuToIso(pmuDate)}/${R}/${C}`, `eqnotes:${pmuDate}:R${R}C${C}`, TTL.MEDIA)
+
 // Toutes les entrées BZH déjà en cache (pour le classement ELO du jour).
 export function bzhCached(pmuDate) {
   const out = []
@@ -37,6 +43,14 @@ export function bzhCached(pmuDate) {
 
 export const turfoStats = (kind, name) =>
   getJson(`/api/turfostats/${kind}/${encodeURIComponent(name)}`, `tos:${kind}:${name}`, TTL.TURFOSTATS)
+
+// TurfOStats — données de COURSE (galop) : Prono IA, indice Keyrace, cote estimée
+// ePMU (= cote « juste » selon leur modèle). pmuDate au format JJMMAAAA.
+export const turfostatsCourse = (pmuDate, hippodrome, C) => {
+  const iso = `${pmuDate.slice(4, 8)}-${pmuDate.slice(2, 4)}-${pmuDate.slice(0, 2)}`
+  const q = `date=${iso}&hippodrome=${encodeURIComponent(hippodrome)}&c=${C}`
+  return getJson(`/api/turfostats/course?${q}`, `tos-c:${iso}:${hippodrome}:${C}`, TTL.TURFOSTATS_COURSE)
+}
 
 // TurfData (api.turfdata.fr) : liste des hippodromes + stats de corde.
 export const turfdataHippodromes = () =>
@@ -55,6 +69,12 @@ export const genyFiche = (kind, id) =>
 export const genyJockeyListes = (id) =>
   getJson(`/api/geny/jockey/${id}/listes`, `geny:listes:${id}`, TTL.GENY)
 
-// Média : actualités & pronostics presse (Equidia).
+// Média : actualités & pronostics presse (plusieurs sources scrapées en réel).
 export const mediaEquidia = () =>
   getJson('/api/media/equidia', 'media:equidia', TTL.MEDIA)
+
+export const mediaParisTurf = () =>
+  getJson('/api/media/paris-turf', 'media:paristurf', TTL.MEDIA)
+
+export const mediaAttheraces = () =>
+  getJson('/api/media/attheraces', 'media:attheraces', TTL.MEDIA)

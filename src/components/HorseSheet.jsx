@@ -1,19 +1,50 @@
 // Fiche cheval style Equidia : panneau identité vert à gauche, analyses à droite.
 // Identité + historique = données RÉELLES PMU (participants + performances-detaillees).
-import { useEffect, useMemo, useState } from 'react'
-import { getParticipants, getPerformances, extractIdentity, extractHorseHistory } from '../services/pmu.js'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { getParticipants, getPerformances, extractIdentity, extractHorseHistory, disciplineLabel } from '../services/pmu.js'
+import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
 import { turfoStats, bzhCourse } from '../services/external.js'
 import { horseStats, radarProfile } from '../services/stats.js'
 import { euros, ordinal } from '../utils/format.js'
 import { useApp } from './AppContext.jsx'
-import { Section, Spinner, EmptyState, PosBadge, Badge } from './ui.jsx'
+import { Section, Spinner, EmptyState, PosBadge, Badge, Casaque, PersonName } from './ui.jsx'
 import { PositionsLine, Bars, ProfileRadar } from './charts.jsx'
 import DeepHistory from './DeepHistory.jsx'
+import PastRaceField from './PastRaceField.jsx'
+
+const histKey = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+// Une perf de l'index Supabase -> ligne d'historique (format HistoryTable +
+// PastRaceField). Moins de détail que PMU (pas de terrain/allocation/écart) mais
+// permet de DÉPASSER le plafond de 10 courses de l'API PMU. 100 % réel.
+function indexRowToHist(p, nom) {
+  const iso = (p.date || '').slice(0, 10)
+  const d = iso ? new Date(iso + 'T12:00:00') : null
+  return {
+    id: `idx-${histKey(nom)}-${iso}-${histKey(p.hippodrome)}`,
+    date: d ? d.toLocaleDateString('fr-FR') : '—',
+    iso,
+    hippodrome: p.hippodrome || '—',
+    discipline: p.discipline || '',
+    type: disciplineLabel(p.discipline),
+    distance: p.distance || null,
+    terrain: '—',
+    nbPartants: p.nbPartants || null,
+    position: p.rang ?? null,
+    corde: null,
+    jockey: p.jockey || '—',
+    ecart: p.rang === 1 ? 'Vainqueur' : '',
+    nomPrix: '',
+    allocation: null,
+    field: [{ nom, itsHim: true }], // suffit à getFullPastRace pour valider la course
+    fromIndex: true,
+  }
+}
 
 export default function HorseSheet({ nom, perfCtx }) {
-  const { pop, push } = useApp()
+  const { pop } = useApp()
   const mem = getHorse(nom)
   const ctx = perfCtx || mem?.perfCtx || null
 
@@ -42,6 +73,20 @@ export default function HorseSheet({ nom, perfCtx }) {
         age: id.age, sexe: id.sexe, entraineur: id.entraineur, jockey: id.jockey,
         identity: id, perfCtx: ctx,
       })
+      // PMU plafonne coursesCourues à 10 → on prolonge avec l'index Supabase
+      // (courses plus anciennes que les 10 de PMU). S'active dès que l'index est
+      // configuré ET alimenté (node server/indexer.mjs) ; sinon ne change rien.
+      if (historyConfigured()) {
+        deepHistory('cheval', nom).then((res) => {
+          if (dead || !res.available || !res.perfs?.length) return
+          const seen = new Set(hist.map((h) => `${h.iso}|${histKey(h.hippodrome)}`))
+          const extra = res.perfs
+            .map((p) => indexRowToHist(p, nom))
+            .filter((r) => r.iso && !seen.has(`${r.iso}|${histKey(r.hippodrome)}`))
+          if (!extra.length) return
+          setHistory([...hist, ...extra].sort((a, b) => (b.iso || '').localeCompare(a.iso || '')))
+        }).catch(() => {})
+      }
     }).catch(() => !dead && setLoading(false))
     bzhCourse(ctx.pmuDate, ctx.R, ctx.C).then((d) => {
       if (dead || !d?.available) return
@@ -78,12 +123,21 @@ export default function HorseSheet({ nom, perfCtx }) {
         {/* Panneau identité (style Equidia) */}
         <div className="card overflow-hidden">
           <div className="banner-green px-4 py-4">
-            <div className="heading text-2xl font-semibold flex items-center gap-2">🏆 {nom}</div>
-            {id && (
-              <div className="text-white/80 text-sm mt-0.5">
-                {id.age != null ? `${id.age} ans` : ''} {id.sexe ? `/ ${sexeLabel(id.sexe)}` : ''}
+            <div className="flex items-center gap-3">
+              {id?.casaque && (
+                <div className="shrink-0 rounded-md bg-white/95 p-1.5 shadow">
+                  <Casaque url={id.casaque} alt={`Casaque ${nom}`} size="h-12 w-12" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="heading text-2xl font-semibold flex items-center gap-2 truncate">🏆 {nom}</div>
+                {id && (
+                  <div className="text-white/80 text-sm mt-0.5">
+                    {id.age != null ? `${id.age} ans` : ''} {id.sexe ? `/ ${sexeLabel(id.sexe)}` : ''}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
           {loading && <Spinner label="Identité PMU…" />}
           {!loading && !id && (
@@ -93,8 +147,8 @@ export default function HorseSheet({ nom, perfCtx }) {
           )}
           {id && (
             <dl className="grid grid-cols-2 text-sm">
-              <IdCell t="Jockey" v={id.jockey} />
-              <IdCell t="Entraîneur" v={id.entraineur} />
+              <IdCell t="Jockey" v={id.jockey && id.jockey !== '—' ? <PersonName nom={id.jockey} kind="jockey" /> : id.jockey} />
+              <IdCell t="Entraîneur" v={id.entraineur && id.entraineur !== '—' ? <PersonName nom={id.entraineur} kind="entraineur" /> : id.entraineur} />
               <IdCell t="Âge / Sexe" v={id.age != null ? `${id.age} / ${sexeLabel(id.sexe)}` : sexeLabel(id.sexe)} />
               <IdCell t="Musique" v={id.musique} mono />
               <IdCell t="Propriétaire" v={id.proprietaire} />
@@ -122,7 +176,7 @@ export default function HorseSheet({ nom, perfCtx }) {
           </Section>
 
           {/* Historique réel */}
-          <HistoryTable hist={hist} loading={loading} nom={nom} push={push} />
+          <HistoryTable hist={hist} loading={loading} nom={nom} />
 
           {/* Historique profond depuis notre index PMU (Supabase) */}
           <DeepHistory kind="cheval" name={nom} />
@@ -199,20 +253,25 @@ function Kpi({ label, value, gold }) {
   )
 }
 
-// Tableau des 10 dernières courses, lignes cliquables + navigation clavier.
-function HistoryTable({ hist, loading, nom, push }) {
+// Tableau des 10 dernières courses : chaque ligne déroule en place l'arrivée
+// COMPLÈTE de la course (tous les partants), sans changer de page.
+function HistoryTable({ hist, loading, nom }) {
   const [sel, setSel] = useState(0)
-  const rows = hist.slice(0, 10)
-  const open = (h) => push({ kind: 'archivedRace', race: h, highlight: nom })
+  const [expanded, setExpanded] = useState(null)
+  const rows = hist // historique réel complet publié par PMU (profondeur variable selon le cheval)
+  const toggle = (h) => setExpanded((e) => (e === h.id ? null : h.id))
 
   const onKey = (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(rows.length - 1, s + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(0, s - 1)) }
-    else if (e.key === 'Enter' && rows[sel]) open(rows[sel])
+    else if (e.key === 'Enter' && rows[sel]) { e.preventDefault(); toggle(rows[sel]) }
   }
 
   return (
-    <Section title="10 dernières courses (réelles PMU)" right={<span className="text-xs text-muted">↑↓ + Entrée</span>}>
+    <Section
+      title={`${rows.length || ''} dernières courses · clic = tous les partants`.trim()}
+      right={<span className="text-xs text-muted">↑↓ + Entrée</span>}
+    >
       {loading && <Spinner label="Historique PMU…" />}
       {!loading && !rows.length && (
         <EmptyState icon="📄" title="Aucun historique publié" hint="PMU ne fournit les performances détaillées que pour les chevaux engagés dans une course chargée." />
@@ -223,26 +282,42 @@ function HistoryTable({ hist, loading, nom, push }) {
             <thead>
               <tr>
                 <th className="th">Date</th><th className="th">Hippodrome</th><th className="th hidden sm:table-cell">Type</th>
+                <th className="th hidden lg:table-cell">Prix</th>
                 <th className="th">Dist.</th><th className="th hidden sm:table-cell">Terrain</th>
-                <th className="th">Place</th><th className="th hidden md:table-cell">Jockey</th><th className="th">Écart</th>
+                <th className="th hidden md:table-cell">Alloc.</th>
+                <th className="th">Place</th><th className="th hidden md:table-cell">Jockey</th><th className="th">Écart</th><th className="th w-6"></th>
               </tr>
             </thead>
             <tbody>
               {rows.map((h, i) => (
-                <tr
-                  key={h.id}
-                  onClick={() => { setSel(i); open(h) }}
-                  className={`cursor-pointer ${i === sel ? 'bg-gold-soft/70' : 'hover:bg-green-soft/40'}`}
-                >
-                  <td className="td text-xs text-muted whitespace-nowrap">{h.date}</td>
-                  <td className="td font-semibold text-sm">{h.hippodrome}</td>
-                  <td className="td hidden sm:table-cell text-sm">{h.type}</td>
-                  <td className="td text-sm">{h.distance ? h.distance + ' m' : '—'}</td>
-                  <td className="td hidden sm:table-cell text-sm">{h.terrain}</td>
-                  <td className="td"><PosBadge pos={h.position} /></td>
-                  <td className="td hidden md:table-cell text-sm">{h.jockey}</td>
-                  <td className="td text-xs text-muted">{h.ecart}</td>
-                </tr>
+                <Fragment key={h.id}>
+                  <tr
+                    onClick={() => { setSel(i); toggle(h) }}
+                    className={`cursor-pointer ${expanded === h.id ? 'bg-surface' : i === sel ? 'bg-gold-soft/70' : 'hover:bg-green-soft/40'}`}
+                  >
+                    <td className="td text-xs text-muted whitespace-nowrap">
+                      {h.fromIndex && <span title="Issue de l'index PMU (au-delà des 10 dernières de l'API)">📚 </span>}
+                      {h.date}
+                    </td>
+                    <td className="td font-semibold text-sm">{h.hippodrome}</td>
+                    <td className="td hidden sm:table-cell text-sm">{h.type}</td>
+                    <td className="td hidden lg:table-cell text-xs text-muted max-w-[180px] truncate" title={h.nomPrix}>{h.nomPrix || '—'}</td>
+                    <td className="td text-sm">{h.distance ? h.distance + ' m' : '—'}</td>
+                    <td className="td hidden sm:table-cell text-sm">{h.terrain}</td>
+                    <td className="td hidden md:table-cell text-xs text-muted whitespace-nowrap">{h.allocation != null ? euros(h.allocation) : '—'}</td>
+                    <td className="td"><PosBadge pos={h.position} /></td>
+                    <td className="td hidden md:table-cell text-sm"><PersonName nom={h.jockey} kind="jockey" /></td>
+                    <td className="td text-xs text-muted">{h.ecart}</td>
+                    <td className="td text-muted text-xs">{expanded === h.id ? '▴' : '▾'}</td>
+                  </tr>
+                  {expanded === h.id && (
+                    <tr>
+                      <td colSpan={11} className="td bg-page/60">
+                        <PastRaceField race={h} highlight={nom} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -276,16 +351,9 @@ function PersonStats({ kind, name }) {
   }, [kind, name])
 
   const title = `${kind === 'jockey' ? 'Jockey' : 'Entraîneur'} — ${name}`
-  if (!data) return <Section title={title}><Spinner label="TurfOStats…" /></Section>
-  if (!data.available) {
-    return (
-      <Section title={title}>
-        <div className="text-sm text-muted">
-          Statistiques TurfOStats indisponibles ({data.reason}). Aucune donnée simulée n'est affichée.
-        </div>
-      </Section>
-    )
-  }
+  // TurfOStats = compte non configuré → quasi toujours indisponible : on masque
+  // entièrement (pas de message permanent). Les stats turf.bzh prennent le relais.
+  if (!data || !data.available) return null
   return (
     <Section title={title} right={<Badge className="bg-green-soft text-green">✓ TurfOStats</Badge>}>
       <div className="overflow-x-auto">

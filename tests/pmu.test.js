@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { parseEcart, parseArrivee, lbl, extractIdentity, normParticipant } from '../src/services/pmu.js'
-import { musiqueScore } from '../src/services/stats.js'
+import { parseEcart, parseArrivee, lbl, extractIdentity, normParticipant, normRaceReport, extractHorseHistory } from '../src/services/pmu.js'
+import { musiqueScore, terrainFamily, terrainAffinity, isAffinityStrong } from '../src/services/stats.js'
 import { eloRank, confidenceScore } from '../src/services/score.js'
 
 describe('parseEcart', () => {
@@ -64,6 +64,77 @@ describe('normParticipant', () => {
     })
     expect(p.cote).toBe(4.2)
     expect(p.coteRef).toBe(7.5)
+  })
+  it('expose le commentaire d’après-course PMU', () => {
+    const p = normParticipant({ numPmu: 6, nom: 'SECRET FEELING', commentaireApresCourse: { texte: 'A accéléré sur le fil.', source: 'GENY' } })
+    expect(p.commentaire).toBe('A accéléré sur le fil.')
+    expect(normParticipant({ numPmu: 1, nom: 'B' }).commentaire).toBe('')
+  })
+})
+
+describe('normRaceReport', () => {
+  it('extrait commentaire + meilleure photo (450px) et l’original', () => {
+    const r = normRaceReport({
+      commentaireApresCourse: { texte: 'L’outsider passe la vitesse supérieure.' },
+      photosArrivee: [
+        { widthSize: 450, originalSize: false, url: 'a/450.jpg' },
+        { widthSize: 200, originalSize: false, url: 'a/200.jpg' },
+        { widthSize: 478, originalSize: true, url: 'a/orig.jpg' },
+      ],
+      replayDisponible: true,
+    })
+    expect(r.commentaire).toMatch(/vitesse supérieure/)
+    expect(r.photo).toBe('a/450.jpg')
+    expect(r.photoOriginal).toBe('a/orig.jpg')
+    expect(r.replay).toBe(true)
+  })
+  it('null si ni commentaire ni photo (course non courue)', () => {
+    expect(normRaceReport({})).toBeNull()
+    expect(normRaceReport(null)).toBeNull()
+  })
+})
+
+describe('extractHorseHistory', () => {
+  const pf = {
+    participants: [{
+      nomCheval: 'TESTOR', coursesCourues: [{
+        date: Date.UTC(2026, 5, 9, 12), nomPrix: 'PRIX DE LA PLACE', discipline: 'PLAT',
+        allocation: 27000, distance: 1600, etatTerrain: 'SOUPLE',
+        participants: [{ itsHim: true, place: { place: 2 }, nomJockey: 'A.LEMAITRE' }],
+      }],
+    }],
+  }
+  it('garde l’allocation en euros (PAS divisée par 100) + nomPrix', () => {
+    const h = extractHorseHistory(pf, 'TESTOR')
+    expect(h[0].allocation).toBe(27000)
+    expect(h[0].nomPrix).toBe('PRIX DE LA PLACE')
+    expect(h[0].position).toBe(2)
+  })
+})
+
+describe('terrainAffinity', () => {
+  it('classe « très souple » en famille lourd, pas souple', () => {
+    expect(terrainFamily('Très souple').key).toBe('lourd')
+    expect(terrainFamily('Bon souple').key).toBe('souple')
+    expect(terrainFamily('Bon').key).toBe('bon')
+    expect(terrainFamily('—')).toBeNull()
+  })
+  it('compte le rendement réel du cheval sur la famille du jour', () => {
+    const hist = [
+      { position: 1, terrain: 'Lourd' },
+      { position: 6, terrain: 'Très lourd' },
+      { position: 5, terrain: 'Bon' },     // autre famille, ignoré
+      { position: 2, terrain: 'Collant' },
+    ]
+    const a = terrainAffinity(hist, 'Lourd')
+    expect(a.runs).toBe(3)
+    expect(a.wins).toBe(1)
+    expect(a.podiums).toBe(2)
+    expect(isAffinityStrong(a)).toBe(true)
+  })
+  it('null si moins de 2 sorties comparables (honnête)', () => {
+    expect(terrainAffinity([{ position: 1, terrain: 'Lourd' }], 'Lourd')).toBeNull()
+    expect(terrainAffinity([{ position: 1, terrain: 'Bon' }], '')).toBeNull()
   })
 })
 

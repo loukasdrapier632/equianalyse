@@ -28,7 +28,10 @@ const DAYS = parseInt(val('--days', '365'), 10)
 const lbl = (x) => (x == null ? '' : typeof x === 'string' ? x : x.libelleCourt || x.libelle || x.libelleLong || x.code || '')
 const normName = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z\s&-]/g, ' ').replace(/\s+/g, ' ').trim()
 const pmuDate = (d) => `${String(d.getDate()).padStart(2, '0')}${String(d.getMonth() + 1).padStart(2, '0')}${d.getFullYear()}`
-const iso = (d) => d.toISOString().slice(0, 10)
+// Composantes LOCALES (PAS toISOString/UTC qui décale d'un jour le soir en
+// fuseau positif) → cohérent avec pmuDate(d) et avec la reconstruction de la
+// date dans getFullPastRace côté front.
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 let lastCall = 0
 async function pmuGet(path) {

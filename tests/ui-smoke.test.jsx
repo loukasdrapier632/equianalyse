@@ -76,5 +76,36 @@ describe('PersonSheet', () => {
     // Listes associées.
     expect(await screen.findByText('F.-H. Graffard')).toBeTruthy()
     expect(await screen.findByText('Watch The King')).toBeTruthy()
+    // Le bouton Statistiques est présent sur la fiche.
+    expect(await screen.findByText(/Statistiques par hippodrome/)).toBeTruthy()
+  })
+})
+
+describe('PersonStatsTable', () => {
+  it('rend le tableau croisé hippodrome × année depuis l’index PMU', async () => {
+    // On mocke l'index pour ne dépendre ni du réseau ni du contenu réel de Supabase.
+    vi.resetModules()
+    vi.doMock('../src/services/history.js', () => ({
+      historyConfigured: () => true,
+      deepHistory: async () => ({
+        available: true,
+        perfs: [
+          { etat: 'PARTANT', rang: 1, date: '2024-05-01', hippodrome: 'Chantilly' },
+          { etat: 'PARTANT', rang: 2, date: '2025-05-01', hippodrome: 'Chantilly' },
+          { etat: 'PARTANT', rang: 1, date: '2025-06-01', hippodrome: 'Deauville' },
+        ],
+      }),
+    }))
+    const { default: Fresh } = await import('../src/components/PersonStatsTable.jsx')
+    render(<Fresh kind="jockey" name="C. LECOEUVRE" />)
+    expect(await screen.findByText('Chantilly')).toBeTruthy()
+    expect(screen.getByText('Deauville')).toBeTruthy()
+    expect(screen.getByText('2024')).toBeTruthy()
+    expect(screen.getByText('2025')).toBeTruthy()
+    // Plusieurs cellules à 100 % (victoires/places gagnantes + ligne Total).
+    expect(screen.getAllByText('1 (100%)').length).toBeGreaterThan(0)
+    // Chantilly 2025 : 2e place → 0 victoire mais 100 % de places.
+    expect(screen.getByText('0 (0%)')).toBeTruthy()
+    expect(screen.getByText('Total')).toBeTruthy()
   })
 })

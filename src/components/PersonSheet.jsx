@@ -7,6 +7,7 @@ import { resolveCandidates, pastRides, perfBreakdown, perfWindow, terrainLabel }
 import { useApp } from './AppContext.jsx'
 import { Section, Spinner, EmptyState, Badge, PosBadge } from './ui.jsx'
 import DeepHistory from './DeepHistory.jsx'
+import PersonStatsTable from './PersonStatsTable.jsx'
 
 const dShort = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—')
 
@@ -18,6 +19,7 @@ export default function PersonSheet({ personKind, nom, genyId }) {
   const [fiche, setFiche] = useState(null)
   const [listes, setListes] = useState(null)
   const [failed, setFailed] = useState(null)
+  const [showStats, setShowStats] = useState(false)
 
   useEffect(() => {
     let dead = false
@@ -58,8 +60,17 @@ export default function PersonSheet({ personKind, nom, genyId }) {
     <div className="space-y-4">
       <div className="flex items-center gap-3 flex-wrap">
         <button onClick={pop} className="btn-ghost text-sm">← Retour</button>
+        <button
+          onClick={() => setShowStats((v) => !v)}
+          className={`text-sm ${showStats ? 'btn-green' : 'btn-gold'}`}
+          aria-pressed={showStats}
+        >
+          📊 {showStats ? 'Masquer les statistiques' : 'Statistiques par hippodrome'}
+        </button>
         {fiche && <Badge className="bg-green-soft text-green">✓ Données réelles geny.com</Badge>}
       </div>
+
+      {showStats && <PersonStatsTable kind={personKind} name={nom} />}
 
       <div className="card overflow-hidden">
         <div className="banner-green px-4 py-4">

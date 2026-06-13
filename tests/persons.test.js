@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { balancedJson, nextFlightText, parseGenySearch, parseGenyFiche } from '../server/parsers.mjs'
-import { nameCandidates, parsePmuName, pastRides, perfBreakdown, perfWindow } from '../src/services/persons.js'
+import { balancedJson, nextFlightText, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace } from '../server/parsers.mjs'
+import { nameCandidates, parsePmuName, pastRides, perfBreakdown, perfPivot, perfWindow } from '../src/services/persons.js'
 import { normHippo, findHippoPath, categoryForDistance } from '../src/components/CordesPanel.jsx'
 
 describe('balancedJson', () => {
@@ -123,10 +123,66 @@ describe('perfBreakdown', () => {
   })
 })
 
+describe('perfPivot (hippodrome × année)', () => {
+  const deep = [
+    { etat: 'PARTANT', rang: 1, date: '2024-05-01', hippodrome: 'Chantilly' },
+    { etat: 'PARTANT', rang: 4, date: '2024-06-01', hippodrome: 'Chantilly' },
+    { etat: 'PARTANT', rang: 2, date: '2025-05-01', hippodrome: 'Chantilly' },
+    { etat: 'PARTANT', rang: 1, date: '2025-05-01', hippodrome: 'Deauville' },
+    { etat: 'NON_PARTANT', rang: 1, date: '2025-07-01', hippodrome: 'Deauville' },
+  ]
+  it('croise courses/victoires/places par année et trie les hippodromes A→Z', () => {
+    const { years, rows } = perfPivot(deep)
+    expect(years).toEqual(['2024', '2025'])
+    expect(rows.map((r) => r.hippodrome)).toEqual(['Chantilly', 'Deauville'])
+    const chantilly = rows[0].byYear
+    expect(chantilly['2024']).toEqual({ courses: 2, victoires: 1, places3: 1, pctV: 50, pctP: 50 })
+    expect(chantilly['2025']).toEqual({ courses: 1, victoires: 0, places3: 1, pctV: 0, pctP: 100 })
+    // Deauville n'a couru qu'en 2025 (le non-partant est exclu).
+    expect(rows[1].byYear['2024']).toBeUndefined()
+    expect(rows[1].byYear['2025'].courses).toBe(1)
+  })
+  it('agrège un total par année tous hippodromes confondus', () => {
+    const { totals } = perfPivot(deep)
+    expect(totals['2025']).toEqual({ courses: 2, victoires: 1, places3: 2, pctV: 50, pctP: 100 })
+  })
+})
+
 describe('pastRides / perfWindow', () => {
   it('trie les courues par date décroissante et borne la période', () => {
     expect(pastRides(rides).map((r) => r.date)).toEqual(['2026-06-03', '2026-06-02', '2026-06-01'])
     expect(perfWindow(rides)).toEqual({ from: '2026-06-01', to: '2026-06-03', n: 3 })
+  })
+})
+
+describe('TurfOStats (parsers galop)', () => {
+  // Reproduit la structure réelle de la page programme.
+  const programme = `
+    <fullreunion><reunion>R4 - Compiègne</reunion><div class="caseCourse">
+      <course><div class="course"><a href="programme.php?id_course=393318">C1</a></div></course>
+      <course><div class="course"><a href="programme.php?id_course=205755">C2</a></div></course>
+    </div></fullreunion>
+    <fullreunion><reunion>R5 - Lyon-Parilly</reunion><div class="caseCourse">
+      <course><div class="course"><a href="programme.php?id_course=758112">C1</a></div></course>
+    </div></fullreunion>`
+  it('résout id_course par hippodrome + n° de course (souple aux accents)', () => {
+    expect(turfostatsCourseId(programme, 'Compiègne', 2)).toBe('205755')
+    expect(turfostatsCourseId(programme, 'COMPIEGNE', '1')).toBe('393318')
+    expect(turfostatsCourseId(programme, 'Lyon-Parilly', 1)).toBe('758112')
+  })
+  it('renvoie null si l’hippodrome/course n’est pas au programme galop', () => {
+    expect(turfostatsCourseId(programme, 'Vincennes', 1)).toBe(null) // trot, absent
+    expect(turfostatsCourseId(programme, 'Compiègne', 9)).toBe(null)
+  })
+  it('extrait la cote (ignore la référence entre parenthèses)', () => {
+    expect(parseTurfostatsCote('29(13)')).toBe(29)
+    expect(parseTurfostatsCote('6.1 (3)')).toBe(6.1)
+    expect(parseTurfostatsCote('—')).toBe(null)
+  })
+  it('extrait l’indice Keyrace du graphe Chart.js embarqué', () => {
+    expect(parseTurfostatsKeyrace("data: [0.594, 0.406] }")).toBe(0.594)
+    expect(parseTurfostatsKeyrace('data:[0.000, 1]')).toBe(0)
+    expect(parseTurfostatsKeyrace('pas de graphe')).toBe(null)
   })
 })
 

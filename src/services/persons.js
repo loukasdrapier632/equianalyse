@@ -111,6 +111,7 @@ const DIMENSIONS = {
   distance: (p) => distLabel(p.distance),
   terrain: (p) => terrainLabel(p.terrain),
   poids: (p) => poidsLabel(p.poids),
+  annee: (p) => (p.date ? String(p.date).slice(0, 4) : null),
 }
 
 // Ventile les participations courues selon une dimension.
@@ -133,9 +134,61 @@ export function perfBreakdown(perfs, dimension) {
     pctV: Math.round((e.victoires / e.courses) * 100),
     pctP: Math.round((e.places3 / e.courses) * 100),
   }))
-  // Hippodromes : tri par volume ; tranches numériques : tri par borne basse.
+  // Hippodromes : tri par volume ; années : plus récentes d'abord ;
+  // tranches numériques : tri par borne basse.
   if (dimension === 'hippodrome') return rows.sort((a, b) => b.courses - a.courses)
+  if (dimension === 'annee') return rows.sort((a, b) => b.label.localeCompare(a.label))
   return rows.sort((a, b) => parseFloat(a.label.replace('<', '')) - parseFloat(b.label.replace('<', '')))
+}
+
+// Tableau croisé hippodrome × année (façon tableaux de réussite Turfomania).
+// Réservé à l'historique profond (index PMU) où la date couvre plusieurs saisons.
+// Renvoie { years:[asc], rows:[{hippodrome, byYear:{annee:{courses,victoires,places3,pctV,pctP}}}],
+//           totals:{annee:{...}} }. Hippodromes triés alphabétiquement (FR).
+export function perfPivot(perfs) {
+  const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0)
+  const blank = () => ({ courses: 0, victoires: 0, places3: 0 })
+  const bump = (e, p) => { e.courses++; if (p.rang === 1) e.victoires++; if (p.rang <= 3) e.places3++ }
+  const withPct = (e) => ({ ...e, pctV: pct(e.victoires, e.courses), pctP: pct(e.places3, e.courses) })
+
+  const years = new Set()
+  const byHippo = new Map() // hippodrome -> Map(annee -> agg)
+  const totals = new Map()  // annee -> agg (tous hippodromes)
+  for (const p of (perfs || []).filter(ran)) {
+    const hippo = p.hippodrome
+    const year = p.date ? String(p.date).slice(0, 4) : null
+    if (!hippo || !year) continue
+    years.add(year)
+    let row = byHippo.get(hippo)
+    if (!row) { row = new Map(); byHippo.set(hippo, row) }
+    const cell = row.get(year) || blank(); bump(cell, p); row.set(year, cell)
+    const tot = totals.get(year) || blank(); bump(tot, p); totals.set(year, tot)
+  }
+  const rows = [...byHippo.entries()]
+    .map(([hippodrome, row]) => ({
+      hippodrome,
+      byYear: Object.fromEntries([...row.entries()].map(([y, e]) => [y, withPct(e)])),
+    }))
+    .sort((a, b) => a.hippodrome.localeCompare(b.hippodrome, 'fr'))
+  return {
+    years: [...years].sort(),
+    rows,
+    totals: Object.fromEntries([...totals.entries()].map(([y, e]) => [y, withPct(e)])),
+  }
+}
+
+// Écart courant : nombre de courses courues depuis la dernière victoire et le
+// dernier podium. `perfs` peut être dans n'importe quel ordre, on trie par date
+// décroissante. Renvoie null si jamais gagné/placé (ou aucune course).
+export function currentGaps(perfs) {
+  const ran_ = (perfs || []).filter(ran).sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+  if (!ran_.length) return null
+  const idxWin = ran_.findIndex((p) => p.rang === 1)
+  const idxPod = ran_.findIndex((p) => p.rang <= 3)
+  return {
+    sinceWin: idxWin < 0 ? null : idxWin,
+    sincePodium: idxPod < 0 ? null : idxPod,
+  }
 }
 
 // Période réellement couverte par les participations courues (affichage honnête).

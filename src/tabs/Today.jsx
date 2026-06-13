@@ -1,19 +1,28 @@
-// Onglet Aujourd'hui : programme réel du jour, groupé par réunion.
-import { useEffect, useState } from 'react'
-import { getProgramme, flattenProgramme } from '../services/pmu.js'
-import { toPmuDate, hhmm, raceStatus, frDate } from '../utils/dates.js'
+// Onglet Aujourd'hui : programme réel du jour. Deux vues au choix —
+// « Réunions » (accordéon : on déroule la réunion voulue) et « Courses »
+// (toutes les courses à plat, triées par heure de départ).
+import { useEffect, useMemo, useState } from 'react'
+import { getProgramme, flattenProgramme, disciplineLabel } from '../services/pmu.js'
+import { toPmuDate, fromPmuDate, hhmm, raceStatus, frDate } from '../utils/dates.js'
 import { metres } from '../utils/format.js'
 import { useApp } from '../components/AppContext.jsx'
 import { Spinner, ErrorBanner, StatusChip, EmptyState } from '../components/ui.jsx'
 import { getRating } from '../services/ratings.js'
+import { CourseCordesInner } from '../components/CordesPanel.jsx'
 
 export default function Today() {
-  const pmuDate = toPmuDate()
+  const [dayOffset, setDayOffset] = useState(0) // 0 = aujourd'hui, +N = jours suivants
+  const pmuDate = useMemo(() => {
+    const d = new Date(); d.setDate(d.getDate() + dayOffset)
+    return toPmuDate(d)
+  }, [dayOffset])
   const [prog, setProg] = useState(null)
   const [error, setError] = useState(null)
+  const [view, setView] = useState('reunions') // 'reunions' | 'courses'
 
   useEffect(() => {
     let dead = false
+    setProg(null); setError(null) // repart propre à chaque changement de jour
     const load = (fresh) =>
       getProgramme(pmuDate, { fresh })
         .then((d) => !dead && (setProg(d), setError(null)))
@@ -23,58 +32,158 @@ export default function Today() {
     return () => { dead = true; clearInterval(t) }
   }, [pmuDate])
 
-  if (error && !prog) return <ErrorBanner message={error} />
-  if (!prog) return <Spinner label="Chargement du programme PMU…" />
-
-  const { reunions } = flattenProgramme(prog)
-  if (!reunions.length) return <EmptyState icon="🏇" title="Aucune réunion aujourd'hui" hint="Le programme PMU du jour est vide." />
+  const { reunions, courses } = useMemo(() => (prog ? flattenProgramme(prog) : { reunions: [], courses: [] }), [prog])
+  // Comme sur PMU : courses en cours puis à venir EN HAUT, terminées en bas
+  // (assombries dans CourseRow). Tri secondaire = heure de départ croissante.
+  const coursesByTime = useMemo(() => {
+    const order = { encours: 0, avenir: 1, terminee: 2 }
+    return [...courses].sort((a, b) => {
+      const sa = order[raceStatus(a.heureDepart, !!a.ordreArrivee)] ?? 1
+      const sb = order[raceStatus(b.heureDepart, !!b.ordreArrivee)] ?? 1
+      return sa - sb || (a.heureDepart || 0) - (b.heureDepart || 0)
+    })
+  }, [courses])
 
   return (
     <div className="space-y-4">
-      <h2 className="heading text-lg text-green-deep">{frDate(new Date())}</h2>
-      {error && <ErrorBanner message={error + ' — affichage des dernières données connues.'} />}
-      {reunions.map((r) => <ReunionBlock key={r.numOfficiel} reunion={r} pmuDate={pmuDate} />)}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <h2 className="heading text-lg text-green-deep capitalize">{frDate(fromPmuDate(pmuDate))}</h2>
+        <div className="flex gap-2">
+          <ViewPill active={view === 'reunions'} onClick={() => setView('reunions')} label="Réunions" count={reunions.length} />
+          <ViewPill active={view === 'courses'} onClick={() => setView('courses')} label="Courses" count={courses.length} />
+        </div>
+      </div>
+
+      <DayNav offset={dayOffset} setOffset={setDayOffset} />
+
+      {error && <ErrorBanner message={error} />}
+      {!prog && !error && <Spinner label="Chargement du programme PMU…" />}
+      {prog && !reunions.length && (
+        <EmptyState icon="🏇" title="Aucune réunion ce jour" hint="Le programme PMU n'est pas (encore) publié pour cette date." />
+      )}
+
+      {prog && reunions.length > 0 && view === 'reunions' &&
+        reunions.map((r, i) => <ReunionBlock key={r.numOfficiel} reunion={r} pmuDate={pmuDate} defaultOpen={i === 0} />)}
+
+      {prog && reunions.length > 0 && view === 'courses' && <CoursesByTime courses={coursesByTime} pmuDate={pmuDate} />}
     </div>
   )
 }
 
-function ReunionBlock({ reunion, pmuDate }) {
+// Navigation par jour, façon PMU : Hier · Auj. · Demain · jours suivants.
+function DayNav({ offset, setOffset }) {
+  const today = new Date()
+  const label = (o) => {
+    if (o === -1) return 'Hier'
+    if (o === 0) return "Aujourd'hui"
+    if (o === 1) return 'Demain'
+    const d = new Date(today); d.setDate(today.getDate() + o)
+    return d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })
+  }
+  const days = []
+  for (let o = -1; o <= 7; o++) days.push(o)
+  return (
+    <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+      {days.map((o) => (
+        <button
+          key={o}
+          onClick={() => setOffset(o)}
+          className={`chip text-sm whitespace-nowrap capitalize ${
+            o === offset ? 'bg-green text-white' : 'bg-page text-muted border border-line hover:bg-green-soft'
+          }`}
+        >
+          {label(o)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function ViewPill({ active, onClick, label, count }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`chip text-sm transition ${active ? 'bg-green text-white' : 'bg-page text-muted border border-line hover:bg-green-soft'}`}
+    >
+      {label}<span className="ml-1.5 opacity-70">{count}</span>
+    </button>
+  )
+}
+
+// Ligne de course réutilisée par les deux vues. `showHippo` ajoute l'hippodrome
+// (utile dans la vue « Courses » qui n'est pas groupée par réunion).
+function CourseRow({ pmuDate, R, C, hippo, c, showHippo }) {
   const { openCourse } = useApp()
+  const status = raceStatus(c.heureDepart, !!c.ordreArrivee)
+  const rated = getRating(pmuDate, R, C)
+  return (
+    <button
+      onClick={() => openCourse({
+        pmuDate, R, C,
+        hippodrome: hippo, libelle: c.libelle, heure: c.heureDepart,
+        discipline: c.discipline, distance: c.distance, status,
+      })}
+      className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-green-soft/50 transition ${status === 'terminee' ? 'opacity-50 hover:opacity-100' : ''}`}
+    >
+      <span className="heading text-green font-semibold w-14 shrink-0">{showHippo ? `R${R}C${C}` : `C${C}`}</span>
+      <span className="font-semibold text-sm flex-1 truncate">
+        {showHippo && <span className="text-muted font-normal">{hippo} · </span>}
+        {c.libelle}
+        {rated && <span className="ml-2 text-gold" title="Course notée">★ {rated.stars}</span>}
+      </span>
+      <span className="hidden sm:block text-xs text-muted">{disciplineLabel(c.discipline)}</span>
+      <span className="hidden sm:block text-xs text-muted w-20 text-right">{metres(c.distance)}</span>
+      <span className="text-sm font-semibold gold-text w-14 text-right">{hhmm(c.heureDepart)}</span>
+      <StatusChip status={status} />
+    </button>
+  )
+}
+
+function ReunionBlock({ reunion, pmuDate, defaultOpen }) {
+  const [open, setOpen] = useState(!!defaultOpen)
+  const [cordesAvail, setCordesAvail] = useState(undefined)
   const hippo = reunion.hippodrome?.libelleCourt || reunion.hippodrome?.libelleLong || '—'
+  const list = reunion.courses || []
   return (
     <div className="card overflow-hidden">
-      <div className="banner-green px-4 py-2.5 flex items-baseline gap-3">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="w-full banner-green px-4 py-2.5 flex items-baseline gap-3 text-left hover:brightness-110 transition"
+      >
         <span className="heading text-lg font-semibold">R{reunion.numOfficiel}</span>
         <span className="heading text-lg">{hippo}</span>
+        <span className="text-white/70 text-xs">· {list.length} courses</span>
         <span className="text-white/70 text-xs ml-auto">{reunion.pays?.libelle || ''}</span>
-      </div>
+        <span className="text-white/90 text-base">{open ? '▴' : '▾'}</span>
+      </button>
+      {open && (
+        <>
+          <ul className="divide-y divide-line">
+            {list.map((c) => (
+              <li key={c.numOrdre}>
+                <CourseRow pmuDate={pmuDate} R={reunion.numOfficiel} C={c.numOrdre} hippo={hippo} c={c} />
+              </li>
+            ))}
+          </ul>
+          <div className={`px-4 ${cordesAvail ? 'py-3 border-t border-line' : ''}`}>
+            <CourseCordesInner hippodrome={hippo} onAvail={setCordesAvail} />
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function CoursesByTime({ courses, pmuDate }) {
+  if (!courses.length) return <EmptyState icon="🏁" title="Aucune course" />
+  return (
+    <div className="card overflow-hidden">
       <ul className="divide-y divide-line">
-        {(reunion.courses || []).map((c) => {
-          const status = raceStatus(c.heureDepart, !!c.ordreArrivee)
-          const rated = getRating(pmuDate, reunion.numOfficiel, c.numOrdre)
-          return (
-            <li key={c.numOrdre}>
-              <button
-                onClick={() => openCourse({
-                  pmuDate, R: reunion.numOfficiel, C: c.numOrdre,
-                  hippodrome: hippo, libelle: c.libelle, heure: c.heureDepart,
-                  discipline: c.discipline, distance: c.distance, status,
-                })}
-                className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-green-soft/50 transition"
-              >
-                <span className="heading text-green font-semibold w-9">C{c.numOrdre}</span>
-                <span className="font-semibold text-sm flex-1 truncate">
-                  {c.libelle}
-                  {rated && <span className="ml-2 text-gold" title="Course notée">★ {rated.stars}</span>}
-                </span>
-                <span className="hidden sm:block text-xs text-muted">{c.disciplineLabel || c.discipline}</span>
-                <span className="hidden sm:block text-xs text-muted w-20 text-right">{metres(c.distance)}</span>
-                <span className="text-sm font-semibold gold-text w-14 text-right">{hhmm(c.heureDepart)}</span>
-                <StatusChip status={status} />
-              </button>
-            </li>
-          )
-        })}
+        {courses.map((c) => (
+          <li key={c.id}>
+            <CourseRow pmuDate={pmuDate} R={c.R} C={c.C} hippo={c.hippodrome} c={c} showHippo />
+          </li>
+        ))}
       </ul>
     </div>
   )

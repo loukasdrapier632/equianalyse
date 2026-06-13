@@ -175,6 +175,7 @@ export function normParticipant(p) {
     coteRef: ref,
     musique: p.musique || '',
     robe: lbl(p.robe),
+    casaque: p.urlCasaque || null,
     statut: p.statut || '',
     nonPartant: p.statut === 'NON_PARTANT',
     // Équipement / changements déclarés (réels PMU).
@@ -182,6 +183,27 @@ export function normParticipant(p) {
     deferre: p.deferre || '',
     driverChange: !!p.driverChange,
     inedit: !!p.indicateurInedit,
+    // Commentaire d'après-course PMU (source GENY) — vide tant que la course n'est pas courue.
+    commentaire: p.commentaireApresCourse?.texte || '',
+  }
+}
+
+// Compte rendu d'après-course PMU : commentaire de course (bandeau) + photo(s) d'arrivée.
+// Renvoie null si la course n'est pas encore commentée/photographiée.
+export function normRaceReport(courseDetail) {
+  if (!courseDetail) return null
+  const texte = courseDetail.commentaireApresCourse?.texte || ''
+  const photos = Array.isArray(courseDetail.photosArrivee) ? courseDetail.photosArrivee : []
+  const display =
+    photos.find((p) => !p.originalSize && (p.widthSize || 0) >= 400) ||
+    photos.find((p) => !p.originalSize) || photos[0] || null
+  const original = photos.find((p) => p.originalSize) || display
+  if (!texte && !display) return null
+  return {
+    commentaire: texte,
+    photo: display?.url || null,
+    photoOriginal: original?.url || null,
+    replay: !!courseDetail.replayDisponible,
   }
 }
 
@@ -251,6 +273,8 @@ export function extractIdentity(participantsData, nom) {
   const g = p.gainsParticipant || {}
   return {
     nom: p.nom,
+    num: p.numPmu ?? p.numero ?? null,
+    casaque: p.urlCasaque || null,
     age: p.age ?? null,
     sexe: p.sexe || '',
     robe: lbl(p.robe),
@@ -285,10 +309,16 @@ export function extractHorseHistory(perfData, nom) {
       (c.participants || []).find((x) => (x.nomCheval || '').toUpperCase().trim() === target)
     const place = me?.place?.place ?? null
     const date = c.date ? new Date(c.date) : null
+    // iso en composantes LOCALES (pas toISOString/UTC qui décale d'un jour le
+    // soir) — DOIT rester cohérent avec la date affichée et avec la
+    // reconstruction de la date PMU dans getFullPastRace.
+    const iso = date
+      ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+      : ''
     return {
       id: `${target}-${c.date || i}`,
       date: date ? date.toLocaleDateString('fr-FR') : '—',
-      iso: date ? date.toISOString().slice(0, 10) : '',
+      iso,
       hippodrome: lbl(c.hippodrome) || '—',
       discipline: c.discipline || '',
       type: disciplineLabel(c.discipline),
@@ -300,7 +330,9 @@ export function extractHorseHistory(perfData, nom) {
       jockey: me?.nomJockey || '—',
       ecart: place === 1 ? 'Vainqueur' : parseEcart(me?.distanceAvecPrecedent?.knownValue),
       nomPrix: c.nomPrix || '',
-      allocation: c.allocation != null ? Math.round(c.allocation / 100) : null,
+      // allocation = montant de la course, en EUROS (même échelle que montantPrix :
+      // ex. 52000 = « Course B 52.000 » dans les conditions). PAS des centimes.
+      allocation: c.allocation != null ? c.allocation : null,
       // Arrivée complète réelle de cette course passée.
       field: (c.participants || [])
         .map((x) => ({
@@ -316,4 +348,82 @@ export function extractHorseHistory(perfData, nom) {
         .sort((a, b) => (a.place ?? 99) - (b.place ?? 99)),
     }
   })
+}
+
+// Clé de comparaison souple (accents/espaces/ponctuation ignorés).
+const normKey = (s) =>
+  (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
+
+// Arrivée COMPLÈTE d'une course passée. PMU `performances-detaillees` ne renvoie
+// que ~5 partants par course (les premiers + le cheval consulté) ; on reconstruit
+// la liste entière en retrouvant la course dans le programme PMU de sa date, puis
+// en lisant tous les participants + l'ordre d'arrivée. Renvoie null si introuvable.
+export async function getFullPastRace(race) {
+  if (!race?.iso) return null
+  const pmuDate = race.iso.split('-').reverse().join('') // YYYY-MM-DD -> JJMMAAAA
+  // Cheval consulté : sert à VALIDER qu'on tombe sur la bonne course (un même
+  // hippodrome peut avoir plusieurs courses de même distance le même jour).
+  const self = (race.field || []).find((f) => f.itsHim) || (race.field || [])[0]
+  const selfKey = normKey(self?.nom)
+  try {
+    const prog = await getProgramme(pmuDate)
+    const { courses } = flattenProgramme(prog)
+    const targetHippo = normKey(race.hippodrome)
+    const here = courses.filter((c) => {
+      const k = normKey(c.hippodrome)
+      return k && targetHippo && (k.includes(targetHippo) || targetHippo.includes(k))
+    })
+    const pool = here.length ? here : courses
+    // Candidats ordonnés du plus probable au moins probable (nom de prix, puis
+    // distance+discipline, puis distance). On retient le premier qui contient
+    // RÉELLEMENT le cheval consulté.
+    const rank = (c) => {
+      if (race.nomPrix && normKey(c.libelle) === normKey(race.nomPrix)) return 0
+      if (c.distance === race.distance && race.discipline && c.discipline === race.discipline) return 1
+      if (c.distance === race.distance) return 2
+      return 3
+    }
+    const ranked = [...pool].sort((a, b) => rank(a) - rank(b))
+
+    const known = {}
+    ;(race.field || []).forEach((f) => { known[normKey(f.nom)] = f })
+
+    for (const match of ranked) {
+      const pData = await getParticipants(pmuDate, match.R, match.C)
+      const parts = pData?.participants || []
+      if (!parts.length) continue
+      // Valide : la course doit contenir le cheval consulté (un cheval ne court
+      // qu'une fois par hippodrome et par jour, donc le nom suffit à trancher).
+      if (selfKey && !parts.some((p) => normKey(p.nom) === selfKey)) continue
+
+      const arr = await getOrdreArrivee(pmuDate, match.R, match.C)
+      const order = {}
+      parseArrivee(arr).forEach((a) => { order[a.num] = a.position })
+      // Compte rendu (commentaire de course + photo d'arrivée) depuis le détail de course.
+      const report = normRaceReport(await getCourse(pmuDate, match.R, match.C))
+
+      const field = parts.map(normParticipant).map((p) => {
+        const o = known[normKey(p.nom)]
+        const place = order[p.num] ?? null
+        return {
+          place,
+          num: p.num,
+          nom: p.nom,
+          jockey: p.jockey,
+          poids: p.poids,
+          corde: p.corde,
+          casaque: p.casaque,
+          nonPartant: p.nonPartant,
+          commentaire: p.commentaire,
+          itsHim: o?.itsHim || normKey(p.nom) === selfKey,
+          ecart: place === 1 ? 'Vainqueur' : (o?.ecart || ''),
+        }
+      })
+      field.sort((a, b) => (a.place ?? 999) - (b.place ?? 999) || (a.num ?? 999) - (b.num ?? 999))
+      return { field, report, ref: { pmuDate, R: match.R, C: match.C } }
+    }
+    return null
+  } catch {
+    return null
+  }
 }

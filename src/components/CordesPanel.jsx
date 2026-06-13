@@ -196,6 +196,48 @@ function CordesBody({ data, cat }) {
 
 // --- Panneau compact pour une course --------------------------------------------
 
+// Corps SANS Section : le classement de cordes pour l'hippodrome d'une course,
+// destiné à être intégré dans un panneau plus large (Stats hippodrome).
+// `onAvail(bool|undefined)` remonte la disponibilité (undefined = en cours).
+export function CourseCordesInner({ hippodrome, distance, onAvail }) {
+  const [hippos, setHippos] = useState(null)
+  const [cat, setCat] = useState(null)
+
+  useEffect(() => {
+    let dead = false
+    turfdataHippodromes().then((d) => !dead && setHippos(d))
+    return () => { dead = true }
+  }, [])
+
+  const match = hippos?.available ? findHippoPath(hippos.hippodromes, hippodrome) : null
+  const noStats = !!hippos && (!match || !match.date_maj_cordes)
+  const data = useCordes(!noStats && match?.date_maj_cordes ? match.path : null)
+  const autoCat = categoryForDistance(distance)
+  const activeCat = cat || (data?.available && autoCat && data.parDistance?.[autoCat]?.length ? autoCat : 'G')
+
+  const avail = noStats ? false : (data ? !!data.available : undefined)
+  useEffect(() => { if (onAvail) onAvail(avail) }, [avail]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (noStats) return null
+  if (!data) return <Spinner label="Stats de cordes…" />
+  if (!data.available) return null
+  return (
+    <div>
+      <div className="flex items-center gap-2 mb-2">
+        <span className="text-xs font-semibold text-green-deep uppercase">🎯 Meilleures cordes{match?.libelle ? ` — ${match.libelle}` : ''}</span>
+        <Badge className="bg-green-soft text-green">✓ turfdata.fr</Badge>
+      </div>
+      <div className="mb-2"><CategoryChips data={data} cat={activeCat} setCat={setCat} /></div>
+      <CordesRanking rows={sortedRows(data, activeCat)} compact />
+      {autoCat && activeCat === autoCat && (
+        <p className="text-[11px] text-muted mt-2">
+          Catégorie {CORDE_CATEGORIES[autoCat]} présélectionnée d'après la distance de la course ({distance} m).
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function CourseCordes({ hippodrome, distance }) {
   const [hippos, setHippos] = useState(null)
   const [cat, setCat] = useState(null)

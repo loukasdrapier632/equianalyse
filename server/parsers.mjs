@@ -151,3 +151,35 @@ function normGenyStats(stats) {
     }
   return { all: pick(stats.all), top5: pick(stats.top5) }
 }
+
+// --- TurfOStats (galop) ------------------------------------------------------
+// Clé de comparaison souple pour les noms d'hippodromes (sans accents/espaces).
+const tosKey = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+// Retrouve l'id_course TurfOStats pour un hippodrome + n° de course (Cn) dans la
+// page programme du jour. Structure : <reunion>Rn - Hippodrome</reunion> suivi de
+// liens <a href="…id_course=ID">Cn</a>. TurfOStats ne couvre que le galop et
+// numérote ses réunions différemment de PMU → appariement par hippodrome+C.
+export function turfostatsCourseId(html, hippodrome, c) {
+  const want = tosKey(hippodrome)
+  const re = /<reunion>\s*R\d+\s*-\s*([^<]+?)\s*<\/reunion>|id_course=(\d+)[^>]*>\s*C(\d+)\s*</gi
+  let m, cur = null
+  while ((m = re.exec(html))) {
+    if (m[1]) cur = tosKey(m[1])
+    else if (cur === want && Number(m[3]) === Number(c)) return m[2]
+  }
+  return null
+}
+
+// "29(13)" → 29 (cote courante ; la parenthèse = cote de référence du matin).
+export function parseTurfostatsCote(txt) {
+  const m = String(txt).match(/([\d.]+)/)
+  return m ? Number(m[1]) : null
+}
+
+// La colonne KeyR embarque un graphe Chart.js dont `data:[keyrace, reste]`
+// porte l'indice Keyrace (0..1). On en extrait la 1re valeur.
+export function parseTurfostatsKeyrace(txt) {
+  const m = String(txt).match(/data:\s*\[\s*([\d.]+)/)
+  return m ? Number(m[1]) : null
+}

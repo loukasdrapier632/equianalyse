@@ -41,3 +41,44 @@ export async function deepHistory(kind, pmuName) {
   }))
   return { available: true, perfs }
 }
+
+// Stats d'un HIPPODROME depuis l'index : meilleurs jockeys/entraîneurs (par
+// victoires) + nb de courses indexées. 100 % réel ; vide tant que l'index n'est
+// pas alimenté pour cette piste.
+export async function hippodromeStats(hippodrome) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  if (!hippodrome) return { available: false, reason: 'hippodrome manquant' }
+  const { data, error } = await sb
+    .from('pmu_perf')
+    .select('date,r,c,distance,discipline,jockey,jockey_norm,entraineur,entraineur_norm,rang')
+    .ilike('hippodrome', hippodrome)
+    .limit(10000)
+  if (error) return { available: false, reason: error.message }
+  if (!data?.length) return { available: true, courses: 0, topJockeys: [], topEntraineurs: [] }
+
+  const races = new Set(data.map((r) => `${r.date}|${r.r}|${r.c}`))
+  const top = (labelKey, normKey) => {
+    const m = new Map()
+    for (const r of data) {
+      const k = r[normKey]
+      if (!k) continue
+      const e = m.get(k) || { label: r[labelKey], runs: 0, wins: 0, podiums: 0 }
+      e.runs++
+      if (r.rang === 1) e.wins++
+      if (r.rang != null && r.rang <= 3) e.podiums++
+      m.set(k, e)
+    }
+    return [...m.values()]
+      .filter((e) => e.runs >= 5)
+      .map((e) => ({ ...e, taux: e.wins / e.runs }))
+      .sort((a, b) => b.wins - a.wins || b.taux - a.taux)
+      .slice(0, 8)
+  }
+  return {
+    available: true,
+    courses: races.size,
+    lignes: data.length,
+    topJockeys: top('jockey', 'jockey_norm'),
+    topEntraineurs: top('entraineur', 'entraineur_norm'),
+  }
+}

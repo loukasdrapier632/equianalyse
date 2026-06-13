@@ -3,8 +3,14 @@
 import { pmuToIso } from '../utils/dates.js'
 
 export function equidiaCourseUrl(pmuDate, R, C) {
-  // Page courses du jour J sur Equidia (l'utilisateur y retrouve R/C).
-  return `https://www.equidia.fr/courses/${pmuToIso(pmuDate)}`
+  // Deep-link RÉEL vers la course (la page du jour seule renvoie 404 ; /R/C = 200).
+  return `https://www.equidia.fr/courses/${pmuToIso(pmuDate)}/R${R}/C${C}`
+}
+
+// Page replay PMU de la course (JJMMAAAA). Pas d'X-Frame-Options → embarquable en
+// iframe ; la SPA y charge le lecteur replay (connexion PMU requise pour la vidéo).
+export function pmuReplayUrl(pmuDate, R, C) {
+  return `https://www.pmu.fr/turf/${pmuDate}/R${R}/C${C}`
 }
 
 export function equidiaSearchUrl(query) {

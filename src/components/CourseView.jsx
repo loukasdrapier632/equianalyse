@@ -1,28 +1,33 @@
 // Vue d'une course : partants réels, cotes + mouvements, résultats, notation.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, Fragment } from 'react'
 import {
   getParticipants, getOrdreArrivee, getPerformances, getCourse, getProgramme,
   normParticipant, parseArrivee, extractHorseHistory, disciplineLabel,
-  reunionMeteo, normTerrain, equipementChips,
+  reunionMeteo, normTerrain, normRaceReport, equipementChips, getRapports,
+  flattenProgramme,
 } from '../services/pmu.js'
+import { hippodromeStats, historyConfigured } from '../services/history.js'
 import { hhmm, raceStatus, pmuToIso } from '../utils/dates.js'
 import { metres, cote as fmtCote, euros } from '../utils/format.js'
 import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
 import { confidenceScore, scoreBadge } from '../services/score.js'
-import { layoffInfo } from '../services/stats.js'
+import { layoffInfo, courseProfile, formScore, terrainAffinity, isAffinityStrong } from '../services/stats.js'
+import PastRaceField from './PastRaceField.jsx'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
-import { bzhCourse } from '../services/external.js'
+import { bzhCourse, equidiaNotes } from '../services/external.js'
 import { eloRank } from '../services/score.js'
 import { useApp } from './AppContext.jsx'
-import { Spinner, ErrorBanner, HorseName, FollowStar, PosBadge, StatusChip } from './ui.jsx'
+import { Spinner, ErrorBanner, HorseName, FollowStar, PosBadge, StatusChip, Casaque, PersonName, Section, Badge } from './ui.jsx'
 import { OddsSparkline } from './charts.jsx'
 import RaceRating from './RaceRating.jsx'
-import { CourseCordes } from './CordesPanel.jsx'
+import { CourseCordesInner } from './CordesPanel.jsx'
+import TurfostatsPanel from './TurfostatsPanel.jsx'
 
 export default function CourseView({ course }) {
   const { pmuDate, R, C } = course
-  const { pop, openHorse } = useApp()
+  const { pop, openHorse, openReplay, openCourse } = useApp()
+  const [siblings, setSiblings] = useState(null)
   const [parts, setParts] = useState(null)
   const [arrivee, setArrivee] = useState(null)
   const [perfs, setPerfs] = useState(null)
@@ -32,6 +37,8 @@ export default function CourseView({ course }) {
   const [bzh, setBzh] = useState(null)
   const [meteo, setMeteo] = useState(null)
   const [terrain, setTerrain] = useState(null)
+  const [report, setReport] = useState(null)
+  const [eq, setEq] = useState(null) // notes Avant course Equidia : {notes:{num:{...}}, presentation}
 
   const status = raceStatus(course.heure, !!arrivee)
 
@@ -65,9 +72,32 @@ export default function CourseView({ course }) {
     load(false)
     getPerformances(pmuDate, R, C).then((d) => !dead && setPerfs(d))
     bzhCourse(pmuDate, R, C).then((d) => !dead && d?.available && setBzh(d))
+    // Notes « Avant course » Equidia — on les retient seulement si l'hippodrome
+    // Equidia correspond (garde-fou contre un éventuel décalage de numérotation).
+    const normH = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
+    equidiaNotes(pmuDate, R, C).then((d) => {
+      if (dead || !d?.available) return
+      const a = normH(d.hippodrome), b = normH(course.hippodrome)
+      if (a && b && !(a.includes(b) || b.includes(a))) return
+      const map = {}
+      ;(d.notes || []).forEach((n) => { map[n.num] = n })
+      setEq({ notes: map, presentation: d.presentation || '' })
+    })
     // Météo réelle (niveau réunion) depuis le programme + terrain depuis le détail de course.
-    getProgramme(pmuDate).then((prog) => !dead && setMeteo(reunionMeteo(prog, R))).catch(() => {})
-    getCourse(pmuDate, R, C).then((cd) => !dead && setTerrain(normTerrain(cd))).catch(() => {})
+    // On en profite pour récupérer les courses voisines de la réunion (navigation ◀ ▶).
+    getProgramme(pmuDate).then((prog) => {
+      if (dead) return
+      setMeteo(reunionMeteo(prog, R))
+      const sibs = flattenProgramme(prog).courses
+        .filter((x) => x.R === R)
+        .sort((a, b) => (a.C || 0) - (b.C || 0))
+      setSiblings(sibs)
+    }).catch(() => {})
+    getCourse(pmuDate, R, C).then((cd) => {
+      if (dead) return
+      setTerrain(normTerrain(cd))
+      setReport(normRaceReport(cd))
+    }).catch(() => {})
     // Cotes : rafraîchissement 2 min tant que la course n'est pas partie.
     const t = setInterval(() => {
       if (raceStatus(course.heure, false) !== 'terminee') load(true)
@@ -79,6 +109,14 @@ export default function CourseView({ course }) {
 
   const allCotes = useMemo(() => (parts || []).filter((p) => p.cote != null && !p.nonPartant).map((p) => p.cote), [parts])
 
+  const sibIndex = siblings ? siblings.findIndex((x) => x.C === C) : -1
+  const prevCourse = sibIndex > 0 ? siblings[sibIndex - 1] : null
+  const nextCourse = sibIndex >= 0 && sibIndex < siblings.length - 1 ? siblings[sibIndex + 1] : null
+  const goTo = (sib) => sib && openCourse({
+    pmuDate, R, C: sib.C, hippodrome: course.hippodrome,
+    libelle: sib.libelle, heure: sib.heureDepart, discipline: sib.discipline, distance: sib.distance,
+  }, { replace: true })
+
   return (
     <div className="space-y-4">
       <div className="card overflow-hidden">
@@ -88,6 +126,18 @@ export default function CourseView({ course }) {
             <span className="heading text-lg font-semibold">R{R}C{C}</span>
             <span className="heading text-lg">{course.hippodrome}</span>
             <StatusChip status={status} />
+            <div className="ml-auto flex items-center gap-1.5">
+              <button
+                onClick={() => goTo(prevCourse)} disabled={!prevCourse}
+                className="chip border border-white/30 text-white hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
+                title={prevCourse ? `Course précédente (C${prevCourse.C})` : 'Première course de la réunion'}
+              >◀ C{prevCourse?.C ?? '—'}</button>
+              <button
+                onClick={() => goTo(nextCourse)} disabled={!nextCourse}
+                className="chip border border-white/30 text-white hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
+                title={nextCourse ? `Course suivante (C${nextCourse.C})` : 'Dernière course de la réunion'}
+              >C{nextCourse?.C ?? '—'} ▶</button>
+            </div>
           </div>
           <div className="mt-1 text-sm text-white/85">
             {course.libelle} · {disciplineLabel(course.discipline)} · {metres(course.distance)} · départ {hhmm(course.heure)}
@@ -101,7 +151,25 @@ export default function CourseView({ course }) {
 
         {parts && <RaceSignals parts={parts} ctx={{ pmuDate, R, C }} status={status} />}
 
-        {arrivee && parts && <Resultats arrivee={arrivee} parts={parts} openHorse={openHorse} ctx={{ pmuDate, R, C }} />}
+        {parts && (
+          <CourseSynthesis
+            parts={parts} perfs={perfs} bzh={bzh}
+            ctx={{ pmuDate, R, C }} allCotes={allCotes} course={course}
+          />
+        )}
+
+        {eq?.presentation && (
+          <div className="px-4 pt-2">
+            <details className="rounded-lg bg-green-soft/40 border border-green/20 p-3">
+              <summary className="text-xs font-semibold text-green-deep uppercase cursor-pointer">📰 Présentation Equidia</summary>
+              <p className="text-sm text-green-deep leading-relaxed mt-2">{eq.presentation}</p>
+            </details>
+          </div>
+        )}
+
+        {parts && <div className="px-4 pb-1"><TurfostatsPanel course={course} /></div>}
+
+        {arrivee && parts && <Resultats arrivee={arrivee} parts={parts} openHorse={openHorse} ctx={{ pmuDate, R, C }} report={report} />}
 
         {parts && (
           <div className="overflow-x-auto">
@@ -133,6 +201,8 @@ export default function CourseView({ course }) {
                   <PartantRow
                     key={p.num} p={p} ctx={{ pmuDate, R, C }} allCotes={allCotes}
                     showScore={showScore} perfs={perfs} bzh={bzh}
+                    cond={{ hippodrome: course.hippodrome, distance: course.distance, terrain: terrain?.intitule || terrain?.typePiste || null }}
+                    eqNote={eq?.notes?.[p.num]}
                     expanded={expanded === p.num}
                     onExpand={() => setExpanded(expanded === p.num ? null : p.num)}
                     openHorse={openHorse}
@@ -144,16 +214,28 @@ export default function CourseView({ course }) {
         )}
 
         <div className="px-4 py-3 flex items-center gap-3 flex-wrap border-t border-line">
+          <button
+            onClick={() => openReplay({ pmuDate, R, C, label: `${course.hippodrome} R${R}C${C}` })}
+            className="btn-ghost text-sm"
+            title="Replay intégré (lecteur PMU)"
+          >
+            ▶ Replay de la course
+          </button>
+          {arrivee && <RapportsPanel pmuDate={pmuDate} R={R} C={C} />}
           <a href={equidiaCourseUrl(pmuDate, R, C)} target="_blank" rel="noreferrer" className="btn-ghost text-sm">
-            ▶ Replay / direct sur Equidia
+            Equidia ↗
           </a>
-          <a href={EQUIDIA_GRAND_DIRECT} target="_blank" rel="noreferrer" className="btn-ghost text-sm">
+          <button
+            onClick={() => openReplay({ url: EQUIDIA_GRAND_DIRECT, label: 'Le Grand Direct Equidia' })}
+            className="btn-ghost text-sm"
+            title="Le Grand Direct Equidia (lecteur intégré)"
+          >
             📺 Le Grand Direct
-          </a>
+          </button>
         </div>
       </div>
 
-      <CourseCordes hippodrome={course.hippodrome} distance={course.distance} />
+      <HippodromeStats hippodrome={course.hippodrome} distance={course.distance} />
 
       {status === 'terminee' && (
         <RaceRating pmuDate={pmuDate} R={R} C={C} hippodrome={course.hippodrome} libelle={course.libelle} />
@@ -162,11 +244,14 @@ export default function CourseView({ course }) {
   )
 }
 
-function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, expanded, onExpand, openHorse }) {
-  const { openPerson } = useApp()
+function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, eqNote, expanded, onExpand, openHorse }) {
   const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
   const history = useMemo(() => (perfs ? extractHorseHistory(perfs, p.nom) : null), [perfs, p.nom])
   const layoff = useMemo(() => (history ? layoffInfo(history, pmuToIso(ctx.pmuDate)) : null), [history, ctx.pmuDate])
+  const profile = useMemo(() => (history ? courseProfile(history, cond) : null), [history, cond])
+  const profileStrong = isProfileStrong(profile)
+  const affinity = useMemo(() => (history ? terrainAffinity(history, cond?.terrain) : null), [history, cond])
+  const affinityStrong = isAffinityStrong(affinity)
   const equip = useMemo(() => equipementChips(p), [p])
   const bzhHorse = bzh?.horses?.find((h) => h.num === p.num)
   const eloNorm = bzhHorse ? eloRank(bzhHorse.eloCheval, bzh.horses.map((h) => h.eloCheval)) : null
@@ -182,6 +267,7 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, expanded, onExpan
         <td className="td"><span className="num-badge">{p.num}</span></td>
         <td className="td">
           <span className="inline-flex items-center gap-1.5 flex-wrap">
+            <Casaque url={p.casaque} alt={`Casaque ${p.nom}`} />
             <FollowStar nom={p.nom} size="text-base" />
             <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: ctx })} />
             {layoff?.isReappearance && (
@@ -213,16 +299,34 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, expanded, onExpan
                 🔥 Écurie {ecurieForme.tauxVictoire}%
               </span>
             )}
+            {profileStrong && (
+              <span className="chip bg-green text-white text-[10px]" title={profileTitle(profile, cond)}>
+                🎯 Profil
+              </span>
+            )}
+            {affinityStrong && (
+              <span
+                className="chip bg-sky-100 text-sky-800 text-[10px]"
+                title={`Sur ${affinity.label} : ${affinity.wins} victoire(s), ${affinity.podiums} placé(s) en ${affinity.runs} sortie(s)`}
+              >
+                💧 Aime ce terrain
+              </span>
+            )}
+            {eqNote?.note && (
+              <span className="chip bg-green-soft text-green-deep text-[10px]" title="Note Avant course Equidia disponible — déplier">
+                📝 Avant course{eqNote.noteEquidia != null ? ` · note ${eqNote.noteEquidia}/5` : ''}
+              </span>
+            )}
           </span>
           <div className="text-xs text-muted sm:hidden">
-            <PersonLink nom={p.jockey} kind="jockey" openPerson={openPerson} />
+            <PersonName nom={p.jockey} kind="jockey" />
           </div>
         </td>
         <td className="td hidden sm:table-cell text-sm">
-          <PersonLink nom={p.jockey} kind="jockey" openPerson={openPerson} />
+          <PersonName nom={p.jockey} kind="jockey" />
         </td>
         <td className="td hidden md:table-cell text-sm text-muted">
-          <PersonLink nom={p.entraineur} kind="entraineur" openPerson={openPerson} />
+          <PersonName nom={p.entraineur} kind="entraineur" />
         </td>
         <td className="td hidden md:table-cell text-sm">{p.poids != null ? p.poids + ' kg' : '—'}</td>
         <td className="td hidden sm:table-cell text-sm">{p.corde ?? '—'}</td>
@@ -274,9 +378,20 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, expanded, onExpan
       {expanded && (
         <tr>
           <td colSpan={nCols} className="td bg-page/60">
+            {eqNote?.note && (
+              <div className="mb-3 rounded-lg bg-green-soft/60 border border-green/20 p-3">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-xs font-semibold text-green-deep uppercase">📝 Avant course — Equidia</span>
+                  {eqNote.noteEquidia != null && <span className="chip bg-green text-white text-[10px]">Note {eqNote.noteEquidia}/5</span>}
+                  {eqNote.coteJournaliste != null && <span className="chip bg-gold-soft text-gold-deep text-[10px]">Cote presse {eqNote.coteJournaliste}</span>}
+                </div>
+                <p className="text-sm text-green-deep leading-relaxed">{eqNote.note}</p>
+              </div>
+            )}
+            {profile && <CourseProfileBlock profile={profile} cond={cond} />}
             <div className="grid md:grid-cols-3 gap-4">
               <div className="md:col-span-2">
-                <LastRaces history={history} perfsLoaded={!!perfs} openHorse={openHorse} nom={p.nom} />
+                <LastRaces history={history} perfsLoaded={!!perfs} nom={p.nom} />
               </div>
               <OddsTrend ctx={ctx} num={p.num} cote={p.cote} direction={mv?.direction} />
             </div>
@@ -390,38 +505,109 @@ function OddsTrend({ ctx, num, direction }) {
 }
 
 // Nom de jockey / entraîneur cliquable vers sa fiche (résolue via Geny).
-function PersonLink({ nom, kind, openPerson }) {
-  if (!nom || nom === '—') return '—'
+// Panneau unifié « Stats hippodrome » : classement des cordes (TurfData) +
+// meilleurs jockeys/entraîneurs sur la piste (index PMU Supabase, si alimenté).
+// Masqué entièrement si ni cordes ni index n'ont quoi que ce soit à montrer.
+function HippodromeStats({ hippodrome, distance }) {
+  const [cordesAvail, setCordesAvail] = useState(undefined) // undefined = en cours
+  const [idx, setIdx] = useState(null)
+
+  useEffect(() => {
+    let dead = false
+    setIdx(null)
+    setCordesAvail(undefined)
+    if (historyConfigured() && hippodrome) {
+      hippodromeStats(hippodrome).then((d) => !dead && setIdx(d)).catch(() => {})
+    }
+    return () => { dead = true }
+  }, [hippodrome])
+
+  const idxConfigured = historyConfigured()
+  const idxHasRanks = !!(idx?.available && idx.courses > 0)
+  const idxEmpty = !!(idxConfigured && idx?.available && !idx.courses)
+
+  // Plus rien à montrer (cordes indispo connues + index sans rien) → on masque.
+  if (cordesAvail === false && !idxConfigured) return null
+  if (cordesAvail === false && idxConfigured && idx && !idxHasRanks && !idxEmpty) return null
+
+  const sep = cordesAvail ? 'mt-4 pt-4 border-t border-line' : ''
   return (
-    <button
-      onClick={() => openPerson(kind, nom)}
-      className="hover:text-green hover:underline text-left"
-      title={`Fiche ${kind === 'jockey' ? 'jockey' : 'entraîneur'} (stats Geny)`}
+    <Section
+      title={`📊 Stats hippodrome — ${hippodrome}`}
+      right={idxHasRanks && <Badge className="bg-green-soft text-green">{idx.courses} courses indexées</Badge>}
     >
-      {nom}
-    </button>
+      <CourseCordesInner hippodrome={hippodrome} distance={distance} onAvail={setCordesAvail} />
+
+      {idxHasRanks && (
+        <div className={sep}>
+          <div className="grid md:grid-cols-2 gap-4">
+            <PersonRank title="Meilleurs jockeys (index PMU)" rows={idx.topJockeys} kind="jockey" />
+            <PersonRank title="Meilleurs entraîneurs (index PMU)" rows={idx.topEntraineurs} kind="entraineur" />
+          </div>
+          <p className="text-[10px] text-muted mt-2">Sur les courses indexées de cette piste · victoires (taux) sur ≥ 5 partances.</p>
+        </div>
+      )}
+      {idxEmpty && (
+        <p className={`text-sm text-muted ${sep}`}>
+          Pas encore de stats jockeys/entraîneurs : lancez l'indexeur PMU (<code>server/indexer.mjs</code>) pour cette piste.
+        </p>
+      )}
+    </Section>
   )
 }
 
-function LastRaces({ history, perfsLoaded, nom, openHorse }) {
-  const { push } = useApp()
+function PersonRank({ title, rows, kind }) {
+  if (!rows?.length) return (
+    <div>
+      <div className="text-xs font-semibold text-green-deep uppercase mb-1">{title}</div>
+      <p className="text-sm text-muted">Pas assez de données indexées.</p>
+    </div>
+  )
+  return (
+    <div>
+      <div className="text-xs font-semibold text-green-deep uppercase mb-1">{title}</div>
+      <table className="w-full">
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.label}>
+              <td className="td py-0.5 text-sm"><PersonName nom={r.label} kind={kind} /></td>
+              <td className="td py-0.5 text-right text-sm font-semibold gold-text whitespace-nowrap">{r.wins} v.</td>
+              <td className="td py-0.5 text-right text-xs text-muted whitespace-nowrap">{Math.round(r.taux * 100)}% · {r.runs} c.</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// Liste des dernières courses du cheval ; chaque ligne déroule l'arrivée
+// COMPLÈTE de cette course (tous les partants) en place, sans changer de page.
+function LastRaces({ history, perfsLoaded, nom }) {
+  const [open, setOpen] = useState(null)
   if (!perfsLoaded) return <Spinner label="Performances…" />
   if (!history?.length) return <div className="text-sm text-muted py-2">Aucune performance détaillée publiée par PMU pour ce cheval.</div>
   return (
     <div className="py-1">
-      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses (données réelles PMU)</div>
+      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses · clic = tous les partants</div>
       <ul className="space-y-1">
         {history.slice(0, 5).map((h) => (
           <li key={h.id}>
             <button
-              onClick={() => push({ kind: 'archivedRace', race: h, highlight: nom })}
-              className="w-full flex items-center gap-2 text-sm rounded px-2 py-1 hover:bg-surface text-left"
+              onClick={() => setOpen(open === h.id ? null : h.id)}
+              className={`w-full flex items-center gap-2 text-sm rounded px-2 py-1 text-left ${open === h.id ? 'bg-surface' : 'hover:bg-surface'}`}
             >
               <span className="text-muted text-xs w-20">{h.date}</span>
               <PosBadge pos={h.position} />
               <span className="flex-1 truncate">{h.hippodrome} · {h.type} · {h.distance ? h.distance + ' m' : ''}</span>
               <span className="text-xs text-muted">{h.ecart}</span>
+              <span className="text-muted text-xs w-3">{open === h.id ? '▴' : '▾'}</span>
             </button>
+            {open === h.id && (
+              <div className="mt-1 mb-2 px-1">
+                <PastRaceField race={h} highlight={nom} />
+              </div>
+            )}
           </li>
         ))}
       </ul>
@@ -429,10 +615,138 @@ function LastRaces({ history, perfsLoaded, nom, openHorse }) {
   )
 }
 
-function Resultats({ arrivee, parts, openHorse, ctx }) {
+// --- Profil de parcours (historique du cheval × conditions de la course) ------
+function isProfileStrong(profile) {
+  if (!profile) return false
+  const ok = (s) => s && s.runs >= 2 && s.podiums / s.runs >= 0.5
+  return ok(profile.hippodrome) || (profile.distance && profile.distance.runs >= 3 && profile.distance.podiums / profile.distance.runs >= 0.5)
+}
+
+function profileTitle(profile, cond) {
+  if (!profile) return ''
+  const bits = []
+  if (profile.hippodrome) bits.push(`À ${cond.hippodrome} : ${profile.hippodrome.podiums}/${profile.hippodrome.runs} placé(s), ${profile.hippodrome.wins} V`)
+  if (profile.distance) bits.push(`Sur ${profile.bucket} : ${profile.distance.podiums}/${profile.distance.runs} placé(s), ${profile.distance.wins} V`)
+  return bits.join(' · ')
+}
+
+function ProfTally({ label, s }) {
+  if (!s) return null
+  const pct = Math.round((s.podiums / s.runs) * 100)
+  const cls = pct >= 50 ? 'text-green' : pct > 0 ? 'text-gold-deep' : 'text-muted'
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-xs text-muted w-32 truncate">{label}</span>
+      <span className={`text-sm font-semibold ${cls}`}>{s.podiums}/{s.runs} placé</span>
+      <span className="text-xs text-muted">· {s.wins} V · {pct}%</span>
+    </div>
+  )
+}
+
+function CourseProfileBlock({ profile, cond }) {
+  if (!profile?.hippodrome && !profile?.distance) return null
+  return (
+    <div className="mb-3 rounded-lg border border-line bg-surface px-3 py-2 inline-block">
+      <div className="text-xs font-semibold text-muted uppercase mb-1">🎯 Profil sur cette course</div>
+      <div className="space-y-0.5">
+        <ProfTally label={`À ${cond.hippodrome}`} s={profile.hippodrome} />
+        <ProfTally label={`Sur ${profile.bucket || 'cette distance'}`} s={profile.distance} />
+      </div>
+    </div>
+  )
+}
+
+// --- Synthèse EquiAnalyse : Top 3-4 raisonné (réutilise score + signaux) ------
+function CourseSynthesis({ parts, perfs, bzh, ctx, allCotes, course }) {
+  const { openHorse } = useApp()
+  const picks = useMemo(() => {
+    const runners = parts.filter((p) => !p.nonPartant)
+    if (runners.length < 3) return null
+    const elos = bzh ? bzh.horses.map((h) => h.eloCheval) : []
+    const cotes = runners.filter((p) => p.cote != null).map((p) => p.cote)
+    const minCote = cotes.length ? Math.min(...cotes) : null
+    const scored = runners.map((p) => {
+      const history = perfs ? extractHorseHistory(perfs, p.nom) : null
+      const bzhHorse = bzh?.horses?.find((h) => h.num === p.num)
+      const eloNorm = bzhHorse ? eloRank(bzhHorse.eloCheval, elos) : null
+      const score = confidenceScore(p, { history, allCotes, elo: eloNorm })
+      const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
+      const ts = bzhHorse?.trainerStats
+      const prof = history ? courseProfile(history, { hippodrome: course.hippodrome, distance: course.distance }) : null
+      const reasons = []
+      if (p.cote != null && p.cote === minCote) reasons.push('Favori du marché')
+      if (eloNorm != null && eloNorm >= 0.8) reasons.push('Meilleur ELO')
+      if (mv?.direction === 'down') reasons.push(`Cote en baisse ▼${Math.abs(mv.delta)}`)
+      if (ts?.tauxVictoire >= 25 && (ts.courses || 0) >= 10) reasons.push(`Écurie en forme ${ts.tauxVictoire}%`)
+      const f = history ? formScore(history) : null
+      if (f != null && f >= 0.7) reasons.push('En forme')
+      if (isProfileStrong(prof)) reasons.push('Bon sur ce profil')
+      return { p, score, reasons }
+    }).filter((x) => x.score != null)
+    if (scored.length < 3) return null
+    scored.sort((a, b) => b.score - a.score)
+    const gap = scored[0].score - scored[1].score
+    return { top: scored.slice(0, 4), openness: gap >= 15 ? 'nette' : gap >= 7 ? 'assez ouverte' : 'ouverte' }
+  }, [parts, perfs, bzh, ctx, allCotes, course])
+
+  if (!picks) return null
+  return (
+    <div className="px-4 pt-3">
+      <div className="rounded-lg border border-line bg-green-soft/40 px-3 py-2.5">
+        <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
+          <span className="heading text-sm text-green-deep">🧮 Synthèse EquiAnalyse</span>
+          <span className="text-[10px] text-muted">Course {picks.openness} · score combiné cote + ELO + forme + marché</span>
+        </div>
+        <ol className="space-y-1.5">
+          {picks.top.map((x, i) => (
+            <li key={x.p.num} className="flex items-start gap-2">
+              <span className={`chip text-[11px] font-bold ${i === 0 ? 'bg-gold text-ink' : 'bg-green text-white'}`}>{i + 1}</span>
+              <span className="num-badge mt-0.5">{x.p.num}</span>
+              <div className="flex-1 min-w-0">
+                <HorseName nom={x.p.nom} onClick={() => openHorse(x.p.nom, { perfCtx: ctx })} />
+                <div className="flex flex-wrap gap-1 mt-0.5">
+                  {x.reasons.length
+                    ? x.reasons.map((r) => <span key={r} className="chip bg-surface border border-line text-[10px] text-muted">{r}</span>)
+                    : <span className="text-[10px] text-muted">cote {fmtCote(x.p.cote)}</span>}
+                </div>
+              </div>
+              <span className="text-sm font-bold text-green-deep">{x.score}</span>
+            </li>
+          ))}
+        </ol>
+        <div className="text-[10px] text-muted mt-2">Indicatif — synthèse des données réelles disponibles, pas une garantie de résultat.</div>
+      </div>
+    </div>
+  )
+}
+
+function Resultats({ arrivee, parts, openHorse, ctx, report }) {
   return (
     <div className="px-4 pt-3">
       <h3 className="heading text-sm text-green-deep mb-2">🏁 Arrivée officielle</h3>
+      {report?.photo && (
+        <a
+          href={report.photoOriginal || report.photo}
+          target="_blank"
+          rel="noreferrer"
+          className="block mb-3"
+          title="Voir la photo d'arrivée en grand"
+        >
+          <img
+            src={report.photo}
+            alt="Photo d'arrivée"
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={(e) => { e.currentTarget.parentElement.style.display = 'none' }}
+            className="w-full max-w-2xl rounded-lg border border-line"
+          />
+        </a>
+      )}
+      {report?.commentaire && (
+        <div className="mb-3 rounded-lg bg-green-soft/60 border border-green/20 p-3 text-sm text-green-deep leading-relaxed">
+          {report.commentaire}
+        </div>
+      )}
       <table className="w-full">
         <thead>
           <tr><th className="th w-14">Place</th><th className="th w-10">N°</th><th className="th">Cheval</th><th className="th hidden sm:table-cell">Jockey</th><th className="th">Cote</th></tr>
@@ -441,19 +755,99 @@ function Resultats({ arrivee, parts, openHorse, ctx }) {
           {arrivee.map((a) => {
             const p = parts.find((x) => x.num === a.num)
             return (
-              <tr key={a.position} className={a.position === 1 ? 'bg-gold-soft/60' : ''}>
-                <td className="td"><PosBadge pos={a.position} /></td>
-                <td className="td"><span className="num-badge">{a.num}</span></td>
-                <td className="td">
-                  {p ? <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: ctx })} /> : '—'}
-                </td>
-                <td className="td hidden sm:table-cell text-sm">{p?.jockey || '—'}</td>
-                <td className="td font-semibold gold-text">{p?.cote != null ? fmtCote(p.cote) : '—'}</td>
-              </tr>
+              <Fragment key={a.position}>
+                <tr className={a.position === 1 ? 'bg-gold-soft/60' : ''}>
+                  <td className="td"><PosBadge pos={a.position} /></td>
+                  <td className="td"><span className="num-badge">{a.num}</span></td>
+                  <td className="td">
+                    {p ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Casaque url={p.casaque} alt={`Casaque ${p.nom}`} size="h-5 w-5" />
+                        <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: ctx })} />
+                      </span>
+                    ) : '—'}
+                  </td>
+                  <td className="td hidden sm:table-cell text-sm"><PersonName nom={p?.jockey} kind="jockey" /></td>
+                  <td className="td font-semibold gold-text">{p?.cote != null ? fmtCote(p.cote) : '—'}</td>
+                </tr>
+                {p?.commentaire && (
+                  <tr className={a.position === 1 ? 'bg-gold-soft/60' : ''}>
+                    <td className="td"></td>
+                    <td className="td" colSpan={4}>
+                      <p className="text-xs text-muted italic leading-relaxed pb-1">{p.commentaire}</p>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             )
           })}
         </tbody>
       </table>
     </div>
+  )
+}
+
+const PARI_LABELS = {
+  E_SIMPLE_GAGNANT: 'Simple Gagnant', E_SIMPLE_PLACE: 'Simple Placé',
+  E_COUPLE_GAGNANT: 'Couplé Gagnant', E_COUPLE_PLACE: 'Couplé Placé', E_COUPLE_ORDRE: 'Couplé Ordre',
+  E_DEUX_SUR_QUATRE: '2 sur 4', E_TRIO: 'Trio', E_TRIO_ORDRE: 'Trio Ordre',
+  E_MINI_MULTI: 'Mini Multi', E_MULTI: 'Multi', E_PICK5: 'Pick 5', E_SUPER_QUATRE: 'Super 4',
+  E_TIERCE: 'Tiercé', E_QUARTE_PLUS: 'Quarté+', E_QUINTE_PLUS: 'Quinté+',
+}
+
+// Rapports définitifs PMU réels (dividende pour 1 €), repliable, chargés à la demande.
+function RapportsPanel({ pmuDate, R, C }) {
+  const [open, setOpen] = useState(false)
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const toggle = () => {
+    const next = !open
+    setOpen(next)
+    if (next && data == null) {
+      setLoading(true)
+      getRapports(pmuDate, R, C)
+        .then((d) => setData(Array.isArray(d) ? d : []))
+        .finally(() => setLoading(false))
+    }
+  }
+  return (
+    <>
+      <button onClick={toggle} className="btn-ghost text-sm" title="Rapports définitifs PMU">
+        💶 Rapports définitifs {open ? '▴' : '▾'}
+      </button>
+      {open && (
+        <div className="w-full mt-1 rounded-lg border border-line bg-surface p-3">
+          {loading && <Spinner label="Rapports…" />}
+          {!loading && (!data || !data.length) && (
+            <p className="text-sm text-muted">Rapports définitifs non encore publiés pour cette course.</p>
+          )}
+          {!loading && data && data.length > 0 && (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3">
+              {data.map((fam) => (
+                <div key={fam.typePari}>
+                  <div className="text-xs font-semibold text-green-deep uppercase mb-1">
+                    {PARI_LABELS[fam.typePari] || fam.typePari}
+                  </div>
+                  <table className="w-full">
+                    <tbody>
+                      {(fam.rapports || []).map((rp, i) => (
+                        <tr key={i}>
+                          <td className="td py-0.5 font-mono text-xs whitespace-nowrap">{rp.combinaison}</td>
+                          <td className="td py-0.5 text-[10px] text-muted">{rp.libelle || ''}</td>
+                          <td className="td py-0.5 text-right font-semibold gold-text whitespace-nowrap">
+                            {rp.dividendePourUnEuro != null ? euros(rp.dividendePourUnEuro / 100) : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="text-[10px] text-muted mt-2">Dividende pour une mise de 1 € · rapports définitifs PMU (INTERNET).</p>
+        </div>
+      )}
+    </>
   )
 }

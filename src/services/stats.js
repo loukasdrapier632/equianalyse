@@ -20,7 +20,7 @@ function groupRates(history, keyFn) {
 }
 
 // Tranche de distance lisible (ex: 2100 -> "2000-2400m").
-function distanceBucket(d) {
+export function distanceBucket(d) {
   if (!d) return null
   if (d < 1600) return '< 1600 m'
   if (d < 2000) return '1600-2000 m'
@@ -60,6 +60,68 @@ export function radarProfile(stats) {
     { axe: 'Terrain', score: dim(stats.byTerrain) },
     { axe: 'Type', score: dim(stats.byType) },
   ]
+}
+
+// Profil du cheval croisé avec les conditions de LA course du jour : on compte,
+// dans son historique réel PMU, ses sorties sur le même hippodrome et sur la même
+// tranche de distance. Renvoie {hippodrome, distance} avec {runs, wins, podiums}
+// ou null par dimension si aucune sortie comparable. 100 % réel.
+export function courseProfile(history, { hippodrome, distance } = {}) {
+  const played = (history || []).filter((h) => h.position != null)
+  if (!played.length) return null
+  const tally = (pred) => {
+    const sub = played.filter(pred)
+    if (!sub.length) return null
+    return {
+      runs: sub.length,
+      wins: sub.filter((h) => h.position === 1).length,
+      podiums: sub.filter((h) => h.position <= 3).length,
+    }
+  }
+  const bucket = distanceBucket(distance)
+  const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
+  const targetHippo = norm(hippodrome)
+  const out = {
+    hippodrome: targetHippo ? tally((h) => norm(h.hippodrome) === targetHippo) : null,
+    distance: bucket ? tally((h) => distanceBucket(h.distance) === bucket) : null,
+    bucket,
+  }
+  return out.hippodrome || out.distance ? out : null
+}
+
+// Familles de terrain (galop herbe + PSF) pour apparier l'historique réel du
+// cheval au terrain du jour. L'ordre compte : « lourd » avant « souple » car
+// « très souple » est un terrain gras (famille lourd), pas la famille souple.
+const TERRAIN_FAMILIES = [
+  { key: 'lourd', label: 'terrain lourd', re: /lourd|collant|tres ?souple|tr[eè]s ?souple/i },
+  { key: 'souple', label: 'terrain souple', re: /souple/i },
+  { key: 'bon', label: 'bon terrain', re: /bon|l[ée]ger/i },
+  { key: 'psf', label: 'PSF', re: /psf|standard|sable|fibre/i },
+]
+export function terrainFamily(s) {
+  const t = (s || '').toString().trim()
+  if (!t || t === '—') return null
+  for (const f of TERRAIN_FAMILIES) if (f.re.test(t)) return f
+  return null
+}
+
+// Rendement du cheval sur la FAMILLE de terrain du jour, depuis son historique
+// réel PMU. Renvoie null si terrain inconnu ou < 2 sorties comparables (honnête).
+export function terrainAffinity(history, todayTerrain) {
+  const fam = terrainFamily(todayTerrain)
+  if (!fam) return null
+  const played = (history || []).filter(
+    (h) => h.position != null && terrainFamily(h.terrain)?.key === fam.key
+  )
+  if (played.length < 2) return null
+  const wins = played.filter((h) => h.position === 1).length
+  const podiums = played.filter((h) => h.position <= 3).length
+  return { key: fam.key, label: fam.label, runs: played.length, wins, podiums, tauxPodium: podiums / played.length }
+}
+
+// Affinité « forte » digne d'une pastille : assez de sorties et bon rendement.
+export function isAffinityStrong(a) {
+  return !!a && a.runs >= 2 && (a.tauxPodium >= 0.5 || a.wins >= 1)
 }
 
 // Forme récente 0-1 : moyenne pondérée des 5 dernières positions réelles.

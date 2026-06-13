@@ -3,11 +3,11 @@
 // n'est pas configuré, et invite à lancer le crawl si l'index est encore vide.
 import { useEffect, useMemo, useState } from 'react'
 import { deepHistory, historyConfigured } from '../services/history.js'
-import { perfBreakdown, perfWindow } from '../services/persons.js'
+import { perfBreakdown, perfWindow, currentGaps } from '../services/persons.js'
 import { Section, Spinner, Badge, EmptyState } from './ui.jsx'
 
 const dShort = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '—')
-const DIMS = [['hippodrome', 'Hippodrome'], ['distance', 'Distance']]
+const DIMS = [['hippodrome', 'Hippodrome'], ['distance', 'Distance'], ['annee', 'Année']]
 
 function PctCell({ n, pct, good }) {
   const cls = pct === 0 ? 'bg-rose-50 text-rose-700' : pct < good ? 'bg-gold-soft text-gold-deep' : 'bg-green-soft text-green'
@@ -33,6 +33,7 @@ export default function DeepHistory({ kind, name }) {
   }, [kind, name])
 
   const period = useMemo(() => perfWindow(perfs), [perfs])
+  const gaps = useMemo(() => currentGaps(perfs), [perfs])
   const rows = useMemo(() => (perfs ? perfBreakdown(perfs, dim) : []), [perfs, dim])
   const summary = useMemo(() => {
     const ran = (perfs || []).filter((p) => typeof p.rang === 'number' && p.rang > 0)
@@ -61,11 +62,25 @@ export default function DeepHistory({ kind, name }) {
       )}
       {state === 'ok' && (
         <>
-          <div className="grid grid-cols-3 gap-2 text-center mb-3 max-w-md">
+          <div className="grid grid-cols-3 gap-2 text-center mb-2 max-w-md">
             <Kpi label="Courses" value={summary.n} />
             <Kpi label="Victoires" value={`${summary.v} (${summary.pctV}%)`} gold />
             <Kpi label="Podiums" value={`${summary.pod} (${summary.pctP}%)`} />
           </div>
+          {gaps && (gaps.sinceWin != null || gaps.sincePodium != null) && (
+            <div className="flex flex-wrap gap-2 mb-3 text-xs">
+              {gaps.sinceWin != null && (
+                <span className="chip bg-page text-muted" title="Nombre de courses courues depuis la dernière victoire">
+                  Écart victoire : <b className="ml-1 text-green-deep">{gaps.sinceWin === 0 ? 'gagnant sortant' : `${gaps.sinceWin} crs`}</b>
+                </span>
+              )}
+              {gaps.sincePodium != null && (
+                <span className="chip bg-page text-muted" title="Nombre de courses courues depuis le dernier podium">
+                  Écart podium : <b className="ml-1 text-green-deep">{gaps.sincePodium === 0 ? 'placé sortant' : `${gaps.sincePodium} crs`}</b>
+                </span>
+              )}
+            </div>
+          )}
           <div className="flex items-center gap-1.5 flex-wrap mb-3">
             <span className="text-xs text-muted">Réussite par :</span>
             {DIMS.map(([d, label]) => (

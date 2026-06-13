@@ -4,7 +4,7 @@ import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { load as cheerioLoad } from 'cheerio'
-import { balancedJson, parseGenySearch, parseGenyFiche } from './parsers.mjs'
+import { balancedJson, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace } from './parsers.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -171,6 +171,45 @@ app.get('/api/bzh/course/:date/:rc', async (req, res) => {
   }
 })
 
+// Equidia — notes « Avant course » par cheval (champ analysis_horse) + note et
+// cote du journaliste, extraites du HTML SSR de la page course. Le numéro de
+// réunion/course Equidia == PMU (vérifié) ; ne couvre que les courses
+// éditorialisées (surtout françaises). Le <title> sert de garde-fou hippodrome.
+app.get('/api/equidia/notes/:date/:R/:C', async (req, res) => {
+  const { date, R, C } = req.params // date = ISO AAAA-MM-JJ
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d+$/.test(R) || !/^\d+$/.test(C)) {
+    return res.status(400).json({ error: 'paramètres invalides' })
+  }
+  const dec = (s) => { try { return JSON.parse(`"${s}"`) } catch { return s } }
+  try {
+    const html = await fetchUpstream(`https://www.equidia.fr/courses/${date}/R${R}/C${C}`, { json: false, ttl: 30 * 60e3 })
+    const notes = {}
+    for (const m of html.matchAll(/"num_partant":(\d+),"analysis_horse":"((?:[^"\\]|\\.)*)"/g)) {
+      const num = Number(m[1]); const note = dec(m[2]).trim()
+      if (note) notes[num] = { num, note }
+    }
+    for (const m of html.matchAll(/"note_numerique":(-?\d+|null),"cote_journaliste":(-?\d+|null),"num_partant":(\d+)/g)) {
+      const num = Number(m[3])
+      if (notes[num]) {
+        notes[num].noteEquidia = m[1] === 'null' ? null : Number(m[1])
+        notes[num].coteJournaliste = m[2] === 'null' ? null : Number(m[2])
+      }
+    }
+    const list = Object.values(notes)
+    if (!list.length) throw new Error('aucune note avant-course publiée pour cette course')
+    const title = (html.match(/<title>([^<]+)<\/title>/i) || [, ''])[1]
+    const presM = html.match(/"presentation":"((?:[^"\\]|\\.)*)"/)
+    res.json({
+      available: true, source: 'equidia.fr', fetchedAt: new Date().toISOString(),
+      hippodrome: (title.split(' - ')[1] || '').trim(),
+      presentation: presM ? dec(presM[1]).trim() : '',
+      notes: list,
+    })
+  } catch (e) {
+    unavailable(res, 'equidia.fr', e)
+  }
+})
+
 // Décode les entités HTML résiduelles des chaînes turf.bzh.
 function deent(s) {
   if (typeof s !== 'string') return s
@@ -184,6 +223,28 @@ function num(x) {
   if (x == null || x === '') return null
   const n = Number(String(x).replace(/[^\d.,-]/g, '').replace(',', '.'))
   return Number.isFinite(n) ? n : null
+}
+
+// Traduction EN -> FR via l'endpoint public gratuit de Google Traduction
+// (translate_a/single, sans clé). Best-effort : renvoie null en cas d'échec,
+// l'appelant retombe alors sur le texte original. Résultat caché 24 h.
+async function translateToFr(text) {
+  const clean = String(text || '').trim()
+  if (!clean) return null
+  const key = `tr:fr:${clean}`
+  const hit = cacheGet(key)
+  if (hit !== null && hit !== undefined) return hit
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=fr&dt=t&q=${encodeURIComponent(clean)}`
+    const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(8000) })
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    const j = await res.json()
+    const out = (j?.[0] || []).map((seg) => seg[0]).join('').trim() || null
+    if (out) cacheSet(key, out, 24 * 3600e3)
+    return out
+  } catch {
+    return null
+  }
 }
 
 // TurfOStats — stats entraîneur / jockey / cheval.
@@ -201,6 +262,102 @@ app.get('/api/turfostats/:kind/:name', async (req, res) => {
     })
     if (!stats.length) throw new Error('aucune stat détectée')
     res.json({ available: true, source: 'turfostats.com', fetchedAt: new Date().toISOString(), stats })
+  } catch (e) {
+    unavailable(res, 'turfostats.com', e)
+  }
+})
+
+// --- TurfOStats COURSE (galop, compte requis) -------------------------------
+// Les données (Prono IA, indice Keyrace, cote estimée ePMU) sont verrouillées
+// pour les visiteurs : on se connecte avec un compte (env TURFOSTATS_USER/PASS),
+// on garde le cookie de session en mémoire et on le renouvelle à l'expiration.
+const TO_BASE = 'https://www.turfostats.com'
+const TO_USER = process.env.TURFOSTATS_USER || ''
+const TO_PASS = process.env.TURFOSTATS_PASS || ''
+let toCookie = null
+let toCookieAt = 0
+
+async function turfostatsLogin() {
+  if (!TO_USER || !TO_PASS) throw new Error('compte TurfOStats non configuré (TURFOSTATS_USER/PASS)')
+  const body = new URLSearchParams({ identifiant: TO_USER, pass: TO_PASS, stay_connected: '1' }).toString()
+  const res = await throttled('www.turfostats.com', () =>
+    fetch(`${TO_BASE}/elements/connection_post.php`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', Referer: `${TO_BASE}/index.php` },
+      body, signal: AbortSignal.timeout(15000),
+    })
+  )
+  const sc = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get('set-cookie')].filter(Boolean)
+  const cookie = sc.map((c) => c.split(';')[0]).filter((c) => /^\w+=.+/.test(c)).join('; ')
+  if (!/PHPSESSID=/.test(cookie)) throw new Error('login TurfOStats refusé (vérifier identifiants)')
+  toCookie = cookie
+  toCookieAt = Date.now()
+  return cookie
+}
+
+// GET TurfOStats authentifié, avec re-login auto si la session a expiré.
+async function turfostatsGet(pathQs) {
+  if (!toCookie || Date.now() - toCookieAt > 25 * 60e3) await turfostatsLogin()
+  const url = `${TO_BASE}/${pathQs}`
+  const once = () => throttled('www.turfostats.com', () =>
+    fetch(url, { headers: { 'User-Agent': UA, Cookie: toCookie, 'Accept-Language': 'fr-FR,fr;q=0.9' }, signal: AbortSignal.timeout(15000) }).then((r) => r.text())
+  )
+  let html = await once()
+  if (!/Se Déconnecter|Mon Compte/i.test(html)) { // session perdue → on relogue une fois
+    await turfostatsLogin()
+    html = await once()
+  }
+  return html
+}
+
+function parseTurfostatsCourse(html) {
+  const $ = cheerioLoad(html)
+  const T = (el) => $(el).text().replace(/\s+/g, ' ').trim()
+  const entete = $('.partants_entete').map((_, el) => T(el)).get()
+  const nCol = entete.length
+  const col = (re) => entete.findIndex((h) => re.test(h))
+  const iKey = col(/KeyR/i), iPmu = col(/^PMU/i), iEpmu = col(/ePMU/i), iChev = col(/Cheval/i)
+  const cells = $('.ligne_partant').map((_, el) => el).get()
+  const partants = []
+  for (let p = 0; nCol > 0 && (p + 1) * nCol <= cells.length; p++) {
+    const row = cells.slice(p * nCol, p * nCol + nCol)
+    const num = parseInt(T(row[0]), 10)
+    if (!num) continue
+    partants.push({
+      num,
+      nom: iChev >= 0 ? T(row[iChev]).split('(')[0].trim() : '',
+      keyrace: iKey >= 0 ? parseTurfostatsKeyrace(T(row[iKey])) : null,
+      cotePmu: iPmu >= 0 ? parseTurfostatsCote(T(row[iPmu])) : null,
+      coteEpmu: iEpmu >= 0 ? parseTurfostatsCote(T(row[iEpmu])) : null,
+    })
+  }
+  const pronoIA = $('.prono-row').map((_, el) => {
+    const mm = T(el).match(/^(\d+)\s*(.+)$/)
+    return mm ? { num: parseInt(mm[1], 10), nom: mm[2].trim() } : null
+  }).get().filter(Boolean)
+  const calcAt = ($('body').text().replace(/\s+/g, ' ').match(/calcul[^:]*:\s*([\d/]+\s*à\s*[\dhmns:]+)/i) || [])[1] || null
+  return { pronoIA, partants, calcAt }
+}
+
+// /api/turfostats/course?date=AAAA-MM-JJ&hippodrome=Compiègne&c=2
+app.get('/api/turfostats/course', async (req, res) => {
+  const { date, hippodrome, c } = req.query
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !hippodrome || !c) {
+    return res.status(400).json({ error: 'paramètres date(AAAA-MM-JJ)/hippodrome/c requis' })
+  }
+  if (!TO_USER || !TO_PASS) return unavailable(res, 'turfostats.com', new Error('compte TurfOStats non configuré'))
+  const cacheKey = `tos-course:${date}:${hippodrome.toLowerCase()}:${c}`
+  const hit = cacheGet(cacheKey)
+  if (hit) return res.json(hit)
+  try {
+    const programme = await turfostatsGet(`programme.php?date=${date}`)
+    const id = turfostatsCourseId(programme, hippodrome, c)
+    if (!id) throw new Error('course absente du programme galop TurfOStats')
+    const data = parseTurfostatsCourse(await turfostatsGet(`programme.php?id_course=${id}`))
+    if (!data.partants.length && !data.pronoIA.length) throw new Error('aucune donnée déverrouillée')
+    const out = { available: true, source: 'turfostats.com', idCourse: id, fetchedAt: new Date().toISOString(), ...data }
+    cacheSet(cacheKey, out, 10 * 60e3)
+    res.json(out)
   } catch (e) {
     unavailable(res, 'turfostats.com', e)
   }
@@ -328,12 +485,88 @@ app.get('/api/media/equidia', async (req, res) => {
         lien: href.startsWith('http') ? href : 'https://www.equidia.fr' + href,
         image: img.startsWith('http') ? img : null,
         categorie: categorie || null,
+        source: 'Equidia',
       })
     })
     if (!articles.length) throw new Error('aucun article détecté (structure de page changée ?)')
     res.json({ available: true, source: 'equidia.fr', fetchedAt: new Date().toISOString(), articles: articles.slice(0, 24) })
   } catch (e) {
     unavailable(res, 'equidia.fr', e)
+  }
+})
+
+// Paris-Turf /actualites (HTML rendu serveur, pas de Cloudflare). Les liens
+// d'article portent `data-testid="articleLink"` ; la catégorie = segment d'URL.
+// Pas d'image exploitable côté serveur (lazy-load JS) -> cartes texte.
+app.get('/api/media/paris-turf', async (req, res) => {
+  try {
+    const html = await fetchUpstream('https://www.paris-turf.com/actualites', { json: false, ttl: 30 * 60e3 })
+    const $ = cheerioLoad(html)
+    const seen = new Set()
+    const articles = []
+    $('a[data-testid="articleLink"]').each((_, a) => {
+      const $a = $(a)
+      const href = $a.attr('href') || ''
+      // Carte = <h3 class="…title"> ; lien simple = texte direct de l'ancre.
+      const titre = ($a.find('h3').first().text() || $a.text()).replace(/\s+/g, ' ').trim()
+      if (!href || titre.length < 12 || seen.has(href)) return
+      seen.add(href)
+      // Catégorie : les <p> du categoryWrapper (« France » + « Galop »), sinon segment d'URL.
+      const cats = $a.find('[class*=categoryWrapper] p').map((_, p) => $(p).text().trim()).get().filter(Boolean)
+      let cat = cats.join(' ')
+      if (!cat) {
+        const seg = href.split('/').filter(Boolean)
+        cat = seg[1] && seg[1] !== 'actualites' ? seg[1].replace(/-/g, ' ') : ''
+        if (cat) cat = cat.charAt(0).toUpperCase() + cat.slice(1)
+      }
+      articles.push({
+        titre,
+        lien: href.startsWith('http') ? href : 'https://www.paris-turf.com' + href,
+        image: null,
+        categorie: cat || null,
+        source: 'Paris-Turf',
+      })
+    })
+    if (!articles.length) throw new Error('aucun article détecté (structure de page changée ?)')
+    res.json({ available: true, source: 'paris-turf.com', fetchedAt: new Date().toISOString(), articles: articles.slice(0, 24) })
+  } catch (e) {
+    unavailable(res, 'paris-turf.com', e)
+  }
+})
+
+// At The Races /news (anglais). Liens `/news/AAAA/Mois/JJ/slug`, images relatives.
+app.get('/api/media/attheraces', async (req, res) => {
+  try {
+    const html = await fetchUpstream('https://www.attheraces.com/news', { json: false, ttl: 30 * 60e3 })
+    const $ = cheerioLoad(html)
+    const seen = new Set()
+    const articles = []
+    $('a[href*="/news/"]').each((_, a) => {
+      const href = $(a).attr('href') || ''
+      if (!/\/news\/\d{4}\//.test(href)) return
+      const titre = $(a).text().replace(/\s+/g, ' ').trim()
+      if (titre.length < 12 || seen.has(href)) return
+      seen.add(href)
+      let img = $(a).find('img').first().attr('src') || $(a).closest('div,article,li').find('img').first().attr('src') || ''
+      if (img && !img.startsWith('http')) img = 'https://www.attheraces.com' + img
+      articles.push({
+        titre,
+        lien: href.startsWith('http') ? href : 'https://www.attheraces.com' + href,
+        image: img || null,
+        categorie: 'International',
+        source: 'At The Races',
+      })
+    })
+    if (!articles.length) throw new Error('aucun article détecté (structure de page changée ?)')
+    const top = articles.slice(0, 24)
+    // Traduction automatique EN -> FR des titres (best-effort, cache 24 h).
+    await Promise.all(top.map(async (a) => {
+      const fr = await translateToFr(a.titre)
+      if (fr && fr !== a.titre) { a.titreOrig = a.titre; a.titre = fr; a.translated = true }
+    }))
+    res.json({ available: true, source: 'attheraces.com', fetchedAt: new Date().toISOString(), articles: top })
+  } catch (e) {
+    unavailable(res, 'attheraces.com', e)
   }
 })
 

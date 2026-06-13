@@ -2,6 +2,7 @@ import { AppProvider, useApp } from './components/AppContext.jsx'
 import Nav from './components/Nav.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import WatchlistPanel from './components/WatchlistPanel.jsx'
+import ReplayPanel from './components/ReplayPanel.jsx'
 import CourseView from './components/CourseView.jsx'
 import HorseSheet from './components/HorseSheet.jsx'
 import PersonSheet from './components/PersonSheet.jsx'
@@ -39,6 +40,7 @@ export default function App() {
       <Nav />
       <Main />
       <WatchlistPanel />
+      <ReplayPanel />
     </AppProvider>
   )
 }

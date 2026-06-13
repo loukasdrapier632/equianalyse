@@ -1,15 +1,13 @@
-// Course archivée : arrivée complète réelle d'une course passée d'un cheval
-// (issue de performances-detaillees), cheval consulté surligné en or.
+// Page « course archivée » : entête + arrivée complète (via PastRaceField).
+// Conservée pour compatibilité ; l'accès principal aux arrivées passées se fait
+// désormais en bloc déroulant inline (CourseView / HorseSheet).
 import { useApp } from './AppContext.jsx'
-import { HorseName, PosBadge } from './ui.jsx'
 import { Section } from './ui.jsx'
 import { equidiaSearchUrl } from '../services/equidia.js'
-import { getRating } from '../services/ratings.js'
-import { Stars } from './ui.jsx'
+import PastRaceField from './PastRaceField.jsx'
 
 export default function ArchivedRace({ race, highlight }) {
-  const { pop, openHorse } = useApp()
-  const hl = (highlight || '').toUpperCase().trim()
+  const { pop } = useApp()
   return (
     <div className="space-y-4">
       <div className="card overflow-hidden">
@@ -25,26 +23,9 @@ export default function ArchivedRace({ race, highlight }) {
             {race.allocation ? ` · ${race.allocation.toLocaleString('fr-FR')} €` : ''}
           </div>
         </div>
-        <table className="w-full">
-          <thead>
-            <tr><th className="th w-14">Cls.</th><th className="th w-10">N°</th><th className="th">Cheval</th><th className="th hidden sm:table-cell">Jockey</th><th className="th hidden sm:table-cell">Poids</th><th className="th">Écart</th></tr>
-          </thead>
-          <tbody>
-            {(race.field || []).map((f, i) => {
-              const isHl = (f.nom || '').toUpperCase().trim() === hl || f.itsHim
-              return (
-                <tr key={i} className={isHl ? 'bg-gold-soft/80' : ''}>
-                  <td className="td"><PosBadge pos={f.place} /></td>
-                  <td className="td"><span className="num-badge">{f.num ?? '—'}</span></td>
-                  <td className="td"><HorseName nom={f.nom} onClick={() => openHorse(f.nom)} /></td>
-                  <td className="td hidden sm:table-cell text-sm">{f.jockey || '—'}</td>
-                  <td className="td hidden sm:table-cell text-sm">{f.poids != null ? f.poids + ' kg' : '—'}</td>
-                  <td className="td text-xs text-muted">{f.ecart}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="p-3">
+          <PastRaceField race={race} highlight={highlight} />
+        </div>
         <div className="px-4 py-3 border-t border-line">
           <a
             href={equidiaSearchUrl(`${race.nomPrix || race.hippodrome} ${race.date}`)}

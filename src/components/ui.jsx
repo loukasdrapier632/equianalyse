@@ -1,6 +1,7 @@
 // Petits composants UI réutilisables (thème Equidia clair).
 import { useEffect, useState } from 'react'
 import { isFollowed, toggleFollow, onWatchlistChange } from '../services/watchlist.js'
+import { useApp } from './AppContext.jsx'
 
 export function Card({ className = '', children, ...props }) {
   return <div className={`card ${className}`} {...props}>{children}</div>
@@ -56,6 +57,21 @@ export function PosBadge({ pos }) {
   return <span className={`inline-flex h-6 min-w-6 px-1 items-center justify-center rounded-full text-xs font-bold ${cls}`}>{pos === 1 ? '1er' : `${pos}e`}</span>
 }
 
+// Casaque (silk) d'un partant — image PMU, masquée proprement si indisponible.
+export function Casaque({ url, alt = '', size = 'h-6 w-6' }) {
+  if (!url) return null
+  return (
+    <img
+      src={url}
+      alt={alt}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={(e) => { e.currentTarget.style.display = 'none' }}
+      className={`${size} object-contain rounded-sm bg-white shrink-0`}
+    />
+  )
+}
+
 // Étoile de suivi, réactive au store watchlist.
 export function FollowStar({ nom, size = 'text-lg' }) {
   const [, force] = useState(0)
@@ -83,6 +99,22 @@ export function HorseName({ nom, onClick, className = '' }) {
       </button>
       {isFollowed(nom) && <span className="text-gold" title="Cheval suivi">★</span>}
     </span>
+  )
+}
+
+// Nom de jockey/entraîneur cliquable -> fiche (PersonSheet). Réutilisable partout :
+// récupère openPerson du contexte lui-même (pas besoin de le passer en prop).
+export function PersonName({ nom, kind, className = '' }) {
+  const { openPerson } = useApp()
+  if (!nom || nom === '—') return <span className={className}>—</span>
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); openPerson(kind, nom) }}
+      className={`hover:text-green hover:underline text-left ${className}`}
+      title={`Fiche ${kind === 'jockey' ? 'jockey' : 'entraîneur'}`}
+    >
+      {nom}
+    </button>
   )
 }
 
