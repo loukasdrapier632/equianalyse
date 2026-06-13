@@ -32,15 +32,73 @@ export function saveUser(key, value) {
   }
 }
 
-// Tire toutes les clés depuis Supabase et les écrit dans localStorage.
-// Supabase gagne en cas de conflit (source de vérité pour le multi-appareils).
+// Toutes les clés de données perso gérées par l'app.
+const KEYS = ['watchlist', 'journal', 'ratings', 'horsesDB', 'odds']
+
+// Lit la valeur brute en localStorage (ou undefined si absente).
+function readLocal(key) {
+  try {
+    const raw = localStorage.getItem(PREFIX + key)
+    return raw ? JSON.parse(raw) : undefined
+  } catch { return undefined }
+}
+
+// Horodatage d'un sous-objet (note suivie, notation, pari…) pour départager.
+function tsOf(v) {
+  const t = v?.updatedAt || v?.settledAt || v?.placedAt || v?.addedAt || v?.derniereVue || v?.ts
+  return t ? new Date(t).getTime() || 0 : 0
+}
+
+// Fusionne valeur locale et distante sans rien perdre :
+// - tableaux (journal) : union par id, la version la plus récente gagne ;
+// - objets (watchlist/ratings/horsesDB/odds) : union par clé, plus récent gagne ;
+// - sinon : on garde la valeur définie.
+export function mergeValue(local, remote) {
+  if (remote === undefined || remote === null) return local
+  if (local === undefined || local === null) return remote
+  if (Array.isArray(local) && Array.isArray(remote)) {
+    const by = new Map()
+    for (const x of remote) by.set(x?.id ?? JSON.stringify(x), x)
+    for (const x of local) {
+      const k = x?.id ?? JSON.stringify(x)
+      const prev = by.get(k)
+      if (!prev || tsOf(x) >= tsOf(prev)) by.set(k, x)
+    }
+    return [...by.values()]
+  }
+  if (typeof local === 'object' && typeof remote === 'object') {
+    const out = { ...remote }
+    for (const k of Object.keys(local)) {
+      const lv = local[k], rv = remote[k]
+      out[k] = rv === undefined ? lv : (tsOf(lv) >= tsOf(rv) ? lv : rv)
+    }
+    return out
+  }
+  return local
+}
+
+// Réconciliation bidirectionnelle PC <-> Supabase <-> iPhone : on fusionne local
+// et distant clé par clé, on réécrit le résultat fusionné en local ET on le
+// repousse dans Supabase pour que tous les appareils convergent.
+// (Ne supprime jamais : un appareil vide n'efface pas les données du cloud.)
 export async function syncFromSupabase() {
   if (!sb) return
   try {
     const { data, error } = await sb.from(TABLE).select('key, value')
     if (error) { console.warn('sync:supabase', error.message); return }
-    for (const row of data ?? []) {
-      try { localStorage.setItem(PREFIX + row.key, JSON.stringify(row.value)) } catch {}
+    const remote = new Map((data ?? []).map((r) => [r.key, r.value]))
+    const keys = new Set([...KEYS, ...remote.keys()])
+    for (const key of keys) {
+      const merged = mergeValue(readLocal(key), remote.get(key))
+      if (merged === undefined) continue
+      const mergedStr = JSON.stringify(merged)
+      try { localStorage.setItem(PREFIX + key, mergedStr) } catch {}
+      // Repousse vers le cloud seulement si la fusion change le distant.
+      if (mergedStr !== JSON.stringify(remote.get(key) ?? null)) {
+        sb.from(TABLE)
+          .upsert({ key, value: merged, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+          .then(({ error }) => { if (error) console.warn('sync:push', error.message) })
+      }
     }
   } catch (e) {
     console.warn('sync:supabase', e.message)

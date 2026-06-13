@@ -6,6 +6,12 @@ let snaps = loadUser('odds', {}) // { "date-R-C": { nums: { num: [{ts, cote}] } 
 
 const key = (d, R, C) => `${d}-R${R}C${C}`
 
+// Recharge depuis localStorage (après une sync Supabase). Pas d'abonnés : les
+// relevés sont relus à la volée par les vues au prochain rendu/polling.
+export function reloadOdds() {
+  snaps = loadUser('odds', {})
+}
+
 export function recordOdds(pmuDate, R, C, parts) {
   const k = key(pmuDate, R, C)
   const entry = snaps[k] || { nums: {} }

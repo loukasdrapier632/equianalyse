@@ -15,6 +15,12 @@ export function onDbChange(fn) {
   return () => listeners.delete(fn)
 }
 
+// Recharge depuis localStorage (après une sync Supabase) et notifie les abonnés.
+export function reloadHorsesDB() {
+  db = loadUser('horsesDB', {})
+  listeners.forEach((fn) => fn())
+}
+
 export function getHorse(nom) {
   return db[(nom || '').toUpperCase().trim()] || null
 }

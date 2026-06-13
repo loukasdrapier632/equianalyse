@@ -16,6 +16,12 @@ export function onJournalChange(fn) {
   return () => listeners.delete(fn)
 }
 
+// Recharge depuis localStorage (après une sync Supabase) et notifie les abonnés.
+export function reloadJournal() {
+  bets = loadUser('journal', [])
+  listeners.forEach((fn) => fn())
+}
+
 export const BET_TYPES = ['Gagnant', 'Placé', 'Couplé', 'Tiercé', 'Quarté', 'Quinté']
 
 export function allBets() {

@@ -14,6 +14,12 @@ export function onRatingsChange(fn) {
   return () => listeners.delete(fn)
 }
 
+// Recharge depuis localStorage (après une sync Supabase) et notifie les abonnés.
+export function reloadRatings() {
+  ratings = loadUser('ratings', {})
+  listeners.forEach((fn) => fn())
+}
+
 export const raceKey = (pmuDate, R, C) => `${pmuDate}-R${R}C${C}`
 
 export function getRating(pmuDate, R, C) {

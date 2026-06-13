@@ -14,6 +14,12 @@ export function onWatchlistChange(fn) {
   return () => listeners.delete(fn)
 }
 
+// Recharge depuis localStorage (après une sync Supabase) et notifie les abonnés.
+export function reloadWatchlist() {
+  wl = loadUser('watchlist', {})
+  listeners.forEach((fn) => fn())
+}
+
 const K = (nom) => (nom || '').toUpperCase().trim()
 
 export function isFollowed(nom) {
