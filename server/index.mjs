@@ -2,6 +2,7 @@
 // Conçu pour Render.com : PORT fourni par l'env, ACCESS_TOKEN = lien secret.
 import express from 'express'
 import path from 'node:path'
+import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { load as cheerioLoad } from 'cheerio'
 import { balancedJson, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace } from './parsers.mjs'
@@ -575,6 +576,18 @@ app.get('/api/health', (req, res) => res.json({ ok: true, prod: PROD, at: new Da
 // --- Front statique (prod) ----------------------------------------------------
 if (PROD) {
   const dist = path.join(__dirname, '..', 'dist')
+  // Manifest dynamique : injecte le lien secret dans start_url pour que la PWA
+  // installée sur iPhone (stockage cookies séparé de Safari) se lance avec le
+  // token et pose son propre cookie au 1er démarrage. Token jamais écrit en repo.
+  app.get('/manifest.webmanifest', (req, res) => {
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.webmanifest'), 'utf8'))
+      if (ACCESS_TOKEN) m.start_url = `/?token=${ACCESS_TOKEN}`
+      res.type('application/manifest+json').send(JSON.stringify(m))
+    } catch {
+      res.sendFile(path.join(dist, 'manifest.webmanifest'))
+    }
+  })
   app.use(express.static(dist))
   app.get('*', (req, res) => res.sendFile(path.join(dist, 'index.html')))
 }
