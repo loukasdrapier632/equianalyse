@@ -571,6 +571,51 @@ app.get('/api/media/attheraces', async (req, res) => {
   }
 })
 
+// --- Rapport de Tracking France Galop (sectionnels McLloyd, PDF) -------------
+// Le PDF officiel est à URL prévisible sur le host d'assets FG. On le proxifie
+// (même origine -> intégrable en iframe sans souci de referer/CORS) après
+// validation stricte des paramètres (pas de proxy ouvert). Le flag PMU
+// `courseTrackee` étant peu fiable, la dispo se déduit en testant l'URL.
+// Paramètres : d=AAAAMMJJ, code=hippodrome 3 car (codeHippodrome PMU), c=n° course.
+const FG_TRACKING = 'https://www7.france-galop.com/Casaques/Tracking'
+app.get('/api/tracking', async (req, res) => {
+  const d = String(req.query.d || '')
+  const code = String(req.query.code || '').toUpperCase()
+  const c = String(req.query.c || '')
+  if (!/^\d{8}$/.test(d) || !/^[A-Z0-9]{3}$/.test(code) || !/^\d{1,2}$/.test(c)) {
+    return res.status(400).json({ error: 'paramètres invalides' })
+  }
+  const file = `${d}${code}${c.padStart(2, '0')}_last_times_fr.pdf`
+  const url = `${FG_TRACKING}/${file}`
+  // Mode "check" : le PDF existe-t-il ? (cache 6 h, courses passées immuables)
+  if (req.query.check) {
+    const ck = `trk:${file}`
+    const hit = cacheGet(ck)
+    if (hit != null) return res.json({ available: hit, file })
+    try {
+      const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(12000) })
+      const ok = r.ok && /application\/pdf/.test(r.headers.get('content-type') || '')
+      try { await r.body?.cancel() } catch { /* ignore */ }
+      cacheSet(ck, ok, 6 * 3600e3)
+      return res.json({ available: ok, file })
+    } catch {
+      return res.json({ available: false, file })
+    }
+  }
+  // Mode proxy : on stream le PDF inline.
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) })
+    if (!r.ok || !/application\/pdf/.test(r.headers.get('content-type') || '')) return res.status(404).end()
+    const buf = Buffer.from(await r.arrayBuffer())
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', `inline; filename="${file}"`)
+    res.setHeader('Cache-Control', 'public, max-age=86400')
+    res.end(buf)
+  } catch {
+    res.status(502).end()
+  }
+})
+
 app.get('/api/health', (req, res) => res.json({ ok: true, prod: PROD, at: new Date().toISOString() }))
 
 // --- Front statique (prod) ----------------------------------------------------

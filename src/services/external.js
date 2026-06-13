@@ -78,3 +78,14 @@ export const mediaParisTurf = () =>
 
 export const mediaAttheraces = () =>
   getJson('/api/media/attheraces', 'media:attheraces', TTL.MEDIA)
+
+// Rapport de Tracking France Galop (sectionnels McLloyd, PDF) pour une course.
+// code = codeHippodrome PMU (ex. CHA) ; c = n° de course. Disponible uniquement
+// après la course et sur les hippodromes Premium équipés (sinon available=false).
+export async function trackingReport(pmuDate, code, c) {
+  if (!pmuDate || !code || c == null) return { available: false }
+  const d = `${pmuDate.slice(4, 8)}${pmuDate.slice(2, 4)}${pmuDate.slice(0, 2)}` // JJMMAAAA -> AAAAMMJJ
+  const q = `d=${d}&code=${encodeURIComponent(code)}&c=${c}`
+  const res = await getJson(`/api/tracking?check=1&${q}`, `track:${d}:${code}:${c}`, TTL.BZH)
+  return res.available ? { available: true, url: `/api/tracking?${q}` } : { available: false }
+}

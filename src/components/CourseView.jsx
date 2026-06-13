@@ -15,7 +15,7 @@ import { confidenceScore, scoreBadge } from '../services/score.js'
 import { layoffInfo, courseProfile, formScore, terrainAffinity, isAffinityStrong } from '../services/stats.js'
 import PastRaceField from './PastRaceField.jsx'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
-import { bzhCourse, equidiaNotes } from '../services/external.js'
+import { bzhCourse, equidiaNotes, trackingReport } from '../services/external.js'
 import { eloRank } from '../services/score.js'
 import { useApp } from './AppContext.jsx'
 import { Spinner, ErrorBanner, HorseName, FollowStar, PosBadge, StatusChip, Casaque, PersonName, Section, Badge } from './ui.jsx'
@@ -38,6 +38,8 @@ export default function CourseView({ course }) {
   const [meteo, setMeteo] = useState(null)
   const [terrain, setTerrain] = useState(null)
   const [report, setReport] = useState(null)
+  const [detail, setDetail] = useState(null) // détail course PMU brut (conditions, allocation…)
+  const [tracking, setTracking] = useState(null) // rapport tracking FG : {available, url}
   const [eq, setEq] = useState(null) // notes Avant course Equidia : {notes:{num:{...}}, presentation}
 
   const status = raceStatus(course.heure, !!arrivee)
@@ -97,6 +99,15 @@ export default function CourseView({ course }) {
       if (dead) return
       setTerrain(normTerrain(cd))
       setReport(normRaceReport(cd))
+      setDetail(cd)
+      // Rapport de Tracking France Galop : galop uniquement, après la course,
+      // sur les hippodromes Premium équipés (la dispo réelle est testée serveur).
+      const code = cd.hippodrome?.codeHippodrome
+      const galop = !/ATTELE|MONTE/.test(cd.discipline || course.discipline || '')
+      const fini = cd.arriveeDefinitive || cd.isArriveeDefinitive || (cd.ordreArrivee?.length > 0)
+      if (code && galop && fini) {
+        trackingReport(pmuDate, code, C).then((t) => { if (!dead && t.available) setTracking(t) })
+      }
     }).catch(() => {})
     // Cotes : rafraîchissement 2 min tant que la course n'est pas partie.
     const t = setInterval(() => {
@@ -145,6 +156,7 @@ export default function CourseView({ course }) {
         </div>
 
         {(meteo || terrain) && <RaceConditions meteo={meteo} terrain={terrain} />}
+        {detail && <CourseConditions detail={detail} />}
 
         {error && <div className="p-3"><ErrorBanner message={error} /></div>}
         {!parts && !error && <Spinner label="Chargement des partants…" />}
@@ -221,6 +233,15 @@ export default function CourseView({ course }) {
           >
             ▶ Replay de la course
           </button>
+          {tracking?.available && (
+            <button
+              onClick={() => openReplay({ url: tracking.url, kind: 'pdf', label: `Tracking · ${course.hippodrome} R${R}C${C}` })}
+              className="btn-ghost text-sm"
+              title="Statistiques Tracking (sectionnels McLloyd · France Galop)"
+            >
+              📊 Rapport de Tracking
+            </button>
+          )}
           {arrivee && <RapportsPanel pmuDate={pmuDate} R={R} C={C} />}
           <a href={equidiaCourseUrl(pmuDate, R, C)} target="_blank" rel="noreferrer" className="btn-ghost text-sm">
             Equidia ↗
@@ -437,6 +458,75 @@ function RaceConditions({ meteo, terrain }) {
       )}
       {terrain?.typePiste && (
         <span className="chip bg-surface border border-line text-muted">Piste {terrain.typePiste.toLowerCase()}</span>
+      )}
+    </div>
+  )
+}
+
+// --- Conditions complètes de la course (100% PMU) ----------------------------
+const CATEGORIE_LBL = {
+  GROUPE_I: 'Groupe I', GROUPE_II: 'Groupe II', GROUPE_III: 'Groupe III',
+  LISTED: 'Listed', HANDICAP: 'Handicap', A_RECLAMER: 'À réclamer',
+}
+function prettyCategorie(c) {
+  if (!c) return null
+  return CATEGORIE_LBL[c] || c.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (m) => m.toUpperCase())
+}
+function prettyCorde(c) {
+  if (!c) return null
+  if (c === 'CORDE_DROITE') return 'Corde à droite'
+  if (c === 'CORDE_GAUCHE') return 'Corde à gauche'
+  return c.replace(/_/g, ' ').toLowerCase()
+}
+// dureeCourse (ms) -> « 2'03"52 » (minutes, secondes, centièmes).
+function fmtChrono(ms) {
+  if (!ms || ms <= 0) return null
+  const cs = Math.round(ms / 10)
+  const min = Math.floor(cs / 6000)
+  const sec = Math.floor((cs % 6000) / 100)
+  const cent = cs % 100
+  return `${min}'${String(sec).padStart(2, '0')}"${String(cent).padStart(2, '0')}`
+}
+const money = (n) => (n != null ? Number(n).toLocaleString('fr-FR') : null)
+
+function CourseConditions({ detail }) {
+  const cat = prettyCategorie(detail.categorieParticularite)
+  const corde = prettyCorde(detail.corde)
+  const chrono = fmtChrono(detail.dureeCourse)
+  const repartition = [
+    detail.montantOffert1er, detail.montantOffert2eme, detail.montantOffert3eme,
+    detail.montantOffert4eme, detail.montantOffert5eme,
+  ].filter((x) => x != null && x > 0)
+  const total = detail.montantPrix || detail.montantTotalOffert
+  const conditionsTxt = (detail.conditions || '').trim()
+  const hasAny = cat || corde || chrono || total || detail.nombreDeclaresPartants || conditionsTxt
+  if (!hasAny) return null
+
+  return (
+    <div className="px-4 py-2 border-b border-line bg-page/30 text-sm space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {cat && <span className="chip bg-gold-soft text-gold-deep font-semibold">{cat}</span>}
+        {corde && <span className="chip bg-surface border border-line">{corde}</span>}
+        {detail.nombreDeclaresPartants > 0 && (
+          <span className="chip bg-surface border border-line">{detail.nombreDeclaresPartants} partants définitifs</span>
+        )}
+        {chrono && (
+          <span className="chip bg-green-soft text-green" title="Temps du 1er">⏱ Temps du 1er : {chrono}</span>
+        )}
+      </div>
+      {total > 0 && (
+        <div className="text-green-deep">
+          <span className="font-semibold">Allocation : {money(total)} €</span>
+          {repartition.length > 0 && (
+            <span className="text-muted"> ({repartition.map(money).join(', ')})</span>
+          )}
+        </div>
+      )}
+      {conditionsTxt && (
+        <details className="rounded-lg bg-surface border border-line p-2">
+          <summary className="text-xs font-semibold text-green-deep uppercase cursor-pointer">📋 Conditions de la course</summary>
+          <p className="text-sm text-ink leading-relaxed mt-2 whitespace-pre-line">{conditionsTxt}</p>
+        </details>
       )}
     </div>
   )

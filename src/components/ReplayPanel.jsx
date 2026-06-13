@@ -11,9 +11,11 @@ export default function ReplayPanel() {
   const { replay, closeReplay } = useApp()
   const [big, setBig] = useState(false)
   if (!replay) return null
-  const { pmuDate, R, C, label, url } = replay
-  // Soit une URL directe (ex. Le Grand Direct), soit le replay PMU d'une course.
+  const { pmuDate, R, C, label, url, kind } = replay
+  const isPdf = kind === 'pdf'
+  // Soit une URL directe (PDF tracking, Le Grand Direct), soit le replay PMU.
   const src = url || pmuReplayUrl(pmuDate, R, C)
+  const title = isPdf ? '📊 Tracking' : '▶ Replay'
 
   return (
     <div
@@ -22,7 +24,7 @@ export default function ReplayPanel() {
       }`}
     >
       <div className="flex items-center gap-2 px-3 py-1.5 banner-green text-white">
-        <span className="heading text-sm">▶ Replay</span>
+        <span className="heading text-sm">{title}</span>
         <span className="truncate text-white/85 text-xs">{label || `R${R}C${C}`}</span>
         <div className="ml-auto flex items-center gap-1">
           <a
@@ -42,22 +44,30 @@ export default function ReplayPanel() {
           >✕</button>
         </div>
       </div>
+      {/* PDF (tracking) : iframe NON sandboxée pour laisser le viewer PDF du
+          navigateur fonctionner (source = notre proxy same-origin, donc sûr). */}
       <iframe
         src={src}
-        title={`Replay ${label || ''}`}
-        className="flex-1 w-full bg-black"
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
+        title={isPdf ? `Tracking ${label || ''}` : `Replay ${label || ''}`}
+        className={`flex-1 w-full ${isPdf ? 'bg-white' : 'bg-black'}`}
+        sandbox={isPdf ? undefined : 'allow-scripts allow-same-origin allow-forms allow-popups allow-presentation'}
         allow="autoplay; fullscreen; picture-in-picture"
         referrerPolicy="no-referrer"
       />
       <div className="px-3 py-1 text-[10px] text-muted bg-page/70 border-t border-line">
-        Vidéo absente (connexion requise) ?{' '}
-        {url ? (
-          <a href={url} target="_blank" rel="noreferrer" className="underline">Ouvrir ↗</a>
+        {isPdf ? (
+          <a href={src} target="_blank" rel="noreferrer" className="underline">Ouvrir le PDF ↗</a>
         ) : (
           <>
-            <a href={src} target="_blank" rel="noreferrer" className="underline">PMU ↗</a>{' · '}
-            <a href={equidiaCourseUrl(pmuDate, R, C)} target="_blank" rel="noreferrer" className="underline">Equidia ↗</a>
+            Vidéo absente (connexion requise) ?{' '}
+            {url ? (
+              <a href={url} target="_blank" rel="noreferrer" className="underline">Ouvrir ↗</a>
+            ) : (
+              <>
+                <a href={src} target="_blank" rel="noreferrer" className="underline">PMU ↗</a>{' · '}
+                <a href={equidiaCourseUrl(pmuDate, R, C)} target="_blank" rel="noreferrer" className="underline">Equidia ↗</a>
+              </>
+            )}
           </>
         )}
       </div>
