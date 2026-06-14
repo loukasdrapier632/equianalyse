@@ -1,7 +1,7 @@
 // Fiche cheval style Equidia : panneau identité vert à gauche, analyses à droite.
 // Identité + historique = données RÉELLES PMU (participants + performances-detaillees).
-import { Fragment, useEffect, useMemo, useState } from 'react'
-import { getParticipants, getPerformances, extractIdentity, extractHorseHistory, disciplineLabel } from '../services/pmu.js'
+import { useEffect, useMemo, useState } from 'react'
+import { getParticipants, getPerformances, extractIdentity, extractHorseHistory, disciplineLabel, getFullPastRace } from '../services/pmu.js'
 import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
@@ -12,7 +12,6 @@ import { useApp } from './AppContext.jsx'
 import { Section, Spinner, EmptyState, PosBadge, Badge, Casaque, PersonName } from './ui.jsx'
 import { PositionsLine, Bars, ProfileRadar } from './charts.jsx'
 import DeepHistory from './DeepHistory.jsx'
-import PastRaceField from './PastRaceField.jsx'
 
 const histKey = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
@@ -341,22 +340,40 @@ function SpeedCell({ sec }) {
 }
 
 function HistoryTable({ hist, loading, nom }) {
+  const { openCourse, openArchivedRace } = useApp()
   const [sel, setSel] = useState(0)
-  const [expanded, setExpanded] = useState(null)
+  const [loadingId, setLoadingId] = useState(null)
   const rows = hist // historique réel complet publié par PMU (profondeur variable selon le cheval)
   const showSpeed = rows.some((h) => h.reductionKm != null)
-  const nCols = 11 + (showSpeed ? 1 : 0)
-  const toggle = (h) => setExpanded((e) => (e === h.id ? null : h.id))
+
+  // Ouvre la PAGE COMPLÈTE de la course (comme Archives) en résolvant ses R/C réels.
+  const goRace = async (h) => {
+    if (!h) return
+    setLoadingId(h.id)
+    try {
+      const res = await getFullPastRace(h)
+      if (res?.ref) {
+        openCourse({
+          pmuDate: res.ref.pmuDate, R: res.ref.R, C: res.ref.C,
+          hippodrome: h.hippodrome, libelle: h.nomPrix, discipline: h.discipline, distance: h.distance,
+        })
+      } else {
+        openArchivedRace(h, nom) // repli : page d'arrivée (course introuvable au programme)
+      }
+    } finally {
+      setLoadingId(null)
+    }
+  }
 
   const onKey = (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(rows.length - 1, s + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(0, s - 1)) }
-    else if (e.key === 'Enter' && rows[sel]) { e.preventDefault(); toggle(rows[sel]) }
+    else if (e.key === 'Enter' && rows[sel]) { e.preventDefault(); goRace(rows[sel]) }
   }
 
   return (
     <Section
-      title={`${rows.length || ''} dernières courses · clic = tous les partants`.trim()}
+      title={`${rows.length || ''} dernières courses · clic = page de la course`.trim()}
       right={<span className="text-xs text-muted">↑↓ + Entrée</span>}
     >
       {loading && <Spinner label="Historique PMU…" />}
@@ -378,39 +395,31 @@ function HistoryTable({ hist, loading, nom }) {
             </thead>
             <tbody>
               {rows.map((h, i) => (
-                <Fragment key={h.id}>
-                  <tr
-                    onClick={() => { setSel(i); toggle(h) }}
-                    className={`cursor-pointer ${expanded === h.id ? 'bg-surface' : i === sel ? 'bg-gold-soft/70' : 'hover:bg-green-soft/40'}`}
-                  >
-                    <td className="td text-xs text-muted whitespace-nowrap">
-                      {h.fromIndex && <span title="Issue de l'index PMU (au-delà des 10 dernières de l'API)">📚 </span>}
-                      {h.date}
+                <tr
+                  key={h.id}
+                  onClick={() => { setSel(i); goRace(h) }}
+                  className={`cursor-pointer ${i === sel ? 'bg-gold-soft/70' : 'hover:bg-green-soft/40'} ${loadingId === h.id ? 'opacity-60' : ''}`}
+                >
+                  <td className="td text-xs text-muted whitespace-nowrap">
+                    {h.fromIndex && <span title="Issue de l'index PMU (au-delà des 10 dernières de l'API)">📚 </span>}
+                    {h.date}
+                  </td>
+                  <td className="td font-semibold text-sm">{h.hippodrome}</td>
+                  <td className="td hidden sm:table-cell text-sm">{h.type}</td>
+                  <td className="td hidden lg:table-cell text-xs text-muted max-w-[180px] truncate" title={h.nomPrix}>{h.nomPrix || '—'}</td>
+                  <td className="td text-sm">{h.distance ? h.distance + ' m' : '—'}</td>
+                  <td className="td hidden sm:table-cell text-sm">{h.terrain}</td>
+                  {showSpeed && (
+                    <td className="td hidden sm:table-cell text-sm whitespace-nowrap">
+                      {(() => { const s = reductionKmSeconds(h.reductionKm); return s ? <SpeedCell sec={s} /> : <span className="text-muted">—</span> })()}
                     </td>
-                    <td className="td font-semibold text-sm">{h.hippodrome}</td>
-                    <td className="td hidden sm:table-cell text-sm">{h.type}</td>
-                    <td className="td hidden lg:table-cell text-xs text-muted max-w-[180px] truncate" title={h.nomPrix}>{h.nomPrix || '—'}</td>
-                    <td className="td text-sm">{h.distance ? h.distance + ' m' : '—'}</td>
-                    <td className="td hidden sm:table-cell text-sm">{h.terrain}</td>
-                    {showSpeed && (
-                      <td className="td hidden sm:table-cell text-sm whitespace-nowrap">
-                        {(() => { const s = reductionKmSeconds(h.reductionKm); return s ? <SpeedCell sec={s} /> : <span className="text-muted">—</span> })()}
-                      </td>
-                    )}
-                    <td className="td hidden md:table-cell text-xs text-muted whitespace-nowrap">{h.allocation != null ? euros(h.allocation) : '—'}</td>
-                    <td className="td"><PosBadge pos={h.position} /></td>
-                    <td className="td hidden md:table-cell text-sm"><PersonName nom={h.jockey} kind="jockey" /></td>
-                    <td className="td text-xs text-muted">{h.ecart}</td>
-                    <td className="td text-muted text-xs">{expanded === h.id ? '▴' : '▾'}</td>
-                  </tr>
-                  {expanded === h.id && (
-                    <tr>
-                      <td colSpan={nCols} className="td bg-page/60">
-                        <PastRaceField race={h} highlight={nom} />
-                      </td>
-                    </tr>
                   )}
-                </Fragment>
+                  <td className="td hidden md:table-cell text-xs text-muted whitespace-nowrap">{h.allocation != null ? euros(h.allocation) : '—'}</td>
+                  <td className="td"><PosBadge pos={h.position} /></td>
+                  <td className="td hidden md:table-cell text-sm"><PersonName nom={h.jockey} kind="jockey" /></td>
+                  <td className="td text-xs text-muted">{h.ecart}</td>
+                  <td className="td text-muted text-xs">{loadingId === h.id ? '…' : '→'}</td>
+                </tr>
               ))}
             </tbody>
           </table>
