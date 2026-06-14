@@ -397,8 +397,16 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, hasValeur, 
               </span>
             )}
           </span>
-          <div className="text-xs text-muted sm:hidden">
+          <div className="text-xs text-muted sm:hidden flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
             <PersonName nom={p.jockey} kind="jockey" />
+            {p.poids != null && (
+              <span>
+                {p.poids} kg
+                {decharge ? <span className="text-gold-deep"> (−{String(decharge).replace('.', ',')})</span> : ''}
+              </span>
+            )}
+            {p.valeur != null && <span>Val. <span className="font-semibold text-ink">{String(p.valeur).replace('.', ',')}</span></span>}
+            {p.corde != null && <span>Corde {p.corde}</span>}
           </div>
         </td>
         <td className="td hidden sm:table-cell text-sm">
