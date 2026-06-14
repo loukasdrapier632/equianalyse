@@ -19,6 +19,7 @@ import { Spinner, ErrorBanner, HorseName, FollowStar, PosBadge, StatusChip, Casa
 import { OddsSparkline } from './charts.jsx'
 import RaceRating from './RaceRating.jsx'
 import { CourseCordesInner } from './CordesPanel.jsx'
+import PastRaceField from './PastRaceField.jsx'
 
 // Clé de comparaison souple d'un nom de jockey (accents/casse/ponctuation ignorés).
 const jockeyKey = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]/g, '')
@@ -743,6 +744,7 @@ function PersonRank({ title, rows, kind }) {
 function LastRaces({ history, perfsLoaded, nom }) {
   const { openCourse, openArchivedRace } = useApp()
   const [loadingId, setLoadingId] = useState(null)
+  const [expandedId, setExpandedId] = useState(null) // course dépliée en ligne (aperçu)
   if (!perfsLoaded) return <Spinner label="Performances…" />
   if (!history?.length) return <div className="text-sm text-muted py-2">Aucune performance détaillée publiée par PMU pour ce cheval.</div>
 
@@ -765,21 +767,34 @@ function LastRaces({ history, perfsLoaded, nom }) {
 
   return (
     <div className="py-1">
-      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses · clic = page de la course</div>
+      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses · clic = page · ▾ = aperçu</div>
       <ul className="space-y-1">
         {history.slice(0, 5).map((h) => (
           <li key={h.id}>
-            <button
-              onClick={() => goRace(h)}
-              disabled={loadingId === h.id}
-              className="w-full flex items-center gap-2 text-sm rounded px-2 py-1 text-left hover:bg-surface disabled:opacity-60"
-            >
-              <span className="text-muted text-xs w-20">{h.date}</span>
-              <PosBadge pos={h.position} />
-              <span className="flex-1 truncate">{h.hippodrome} · {h.type} · {h.distance ? h.distance + ' m' : ''}</span>
-              <span className="text-xs text-muted">{h.ecart}</span>
-              <span className="text-muted text-xs w-3">{loadingId === h.id ? '…' : '→'}</span>
-            </button>
+            <div className="w-full flex items-center gap-2 text-sm rounded px-2 py-1 hover:bg-surface">
+              <button
+                onClick={() => goRace(h)}
+                disabled={loadingId === h.id}
+                className="flex-1 flex items-center gap-2 text-left disabled:opacity-60"
+                title="Ouvrir la page complète de la course"
+              >
+                <span className="text-muted text-xs w-20">{h.date}</span>
+                <PosBadge pos={h.position} />
+                <span className="flex-1 truncate">{h.hippodrome} · {h.type} · {h.distance ? h.distance + ' m' : ''}</span>
+                <span className="text-xs text-muted">{h.ecart}</span>
+                <span className="text-muted text-xs w-3">{loadingId === h.id ? '…' : '→'}</span>
+              </button>
+              <button
+                onClick={() => setExpandedId((id) => (id === h.id ? null : h.id))}
+                className="text-muted hover:text-green px-1 shrink-0"
+                title={expandedId === h.id ? 'Replier l’aperçu' : 'Dérouler l’arrivée ici'}
+              >{expandedId === h.id ? '▴' : '▾'}</button>
+            </div>
+            {expandedId === h.id && (
+              <div className="mt-1 mb-2 px-1">
+                <PastRaceField race={h} highlight={nom} />
+              </div>
+            )}
           </li>
         ))}
       </ul>

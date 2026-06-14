@@ -1,6 +1,6 @@
 // Fiche cheval style Equidia : panneau identité vert à gauche, analyses à droite.
 // Identité + historique = données RÉELLES PMU (participants + performances-detaillees).
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { getParticipants, getPerformances, extractIdentity, extractHorseHistory, disciplineLabel, getFullPastRace, isGalop } from '../services/pmu.js'
 import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse } from '../services/horsesDB.js'
@@ -12,6 +12,7 @@ import { useApp } from './AppContext.jsx'
 import { Section, Spinner, EmptyState, PosBadge, Badge, Casaque, PersonName } from './ui.jsx'
 import { PositionsLine, Bars, ProfileRadar } from './charts.jsx'
 import DeepHistory from './DeepHistory.jsx'
+import PastRaceField from './PastRaceField.jsx'
 
 const histKey = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
@@ -369,8 +370,10 @@ function HistoryTable({ hist, loading, nom }) {
   const { openCourse, openArchivedRace } = useApp()
   const [sel, setSel] = useState(0)
   const [loadingId, setLoadingId] = useState(null)
+  const [expandedId, setExpandedId] = useState(null) // course dépliée en ligne (aperçu)
   const rows = hist // historique réel complet publié par PMU (profondeur variable selon le cheval)
   const showSpeed = rows.some((h) => h.reductionKm != null)
+  const nCols = 11 + (showSpeed ? 1 : 0)
 
   // Ouvre la PAGE COMPLÈTE de la course (comme Archives) en résolvant ses R/C réels.
   const goRace = async (h) => {
@@ -399,7 +402,7 @@ function HistoryTable({ hist, loading, nom }) {
 
   return (
     <Section
-      title={`${rows.length || ''} dernières courses · clic = page de la course`.trim()}
+      title={`${rows.length || ''} dernières courses · clic = page · ▾ = aperçu`.trim()}
       right={<span className="text-xs text-muted">↑↓ + Entrée</span>}
     >
       {loading && <Spinner label="Historique PMU…" />}
@@ -421,8 +424,8 @@ function HistoryTable({ hist, loading, nom }) {
             </thead>
             <tbody>
               {rows.map((h, i) => (
+                <Fragment key={h.id}>
                 <tr
-                  key={h.id}
                   onClick={() => { setSel(i); goRace(h) }}
                   className={`cursor-pointer ${i === sel ? 'bg-gold-soft/70' : 'hover:bg-green-soft/40'} ${loadingId === h.id ? 'opacity-60' : ''}`}
                 >
@@ -444,8 +447,23 @@ function HistoryTable({ hist, loading, nom }) {
                   <td className="td"><PosBadge pos={h.position} /></td>
                   <td className="td hidden md:table-cell text-sm"><PersonName nom={h.jockey} kind="jockey" /></td>
                   <td className="td text-xs text-muted">{h.ecart}</td>
-                  <td className="td text-muted text-xs">{loadingId === h.id ? '…' : '→'}</td>
+                  <td className="td text-muted text-xs whitespace-nowrap">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setExpandedId((id) => (id === h.id ? null : h.id)) }}
+                      className="hover:text-green px-1"
+                      title={expandedId === h.id ? 'Replier l’aperçu' : 'Dérouler l’arrivée ici'}
+                    >{expandedId === h.id ? '▴' : '▾'}</button>
+                    <span title="Clic sur la ligne = page complète">{loadingId === h.id ? '…' : '→'}</span>
+                  </td>
                 </tr>
+                {expandedId === h.id && (
+                  <tr className="bg-page/40">
+                    <td colSpan={nCols} className="td">
+                      <PastRaceField race={h} highlight={nom} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
