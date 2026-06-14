@@ -42,10 +42,21 @@ function indexRowToHist(p, nom) {
   }
 }
 
+// Contexte (pmuDate/R/C) d'une course DÉJÀ COURUE connue du cheval, reconstruit
+// depuis coursesConnues (id "JJMMAAAA-R{n}C{n}"). Garantit des performances réelles,
+// contrairement à mem.perfCtx qui peut pointer une course future (sans perfs).
+function ctxFromKnownRace(mem) {
+  const c = mem?.coursesConnues?.[0]
+  const m = c?.id && String(c.id).match(/^(\d{8})-R(\d+)C(\d+)$/)
+  return m ? { pmuDate: m[1], R: +m[2], C: +m[3] } : null
+}
+
 export default function HorseSheet({ nom, perfCtx }) {
   const { pop } = useApp()
   const mem = getHorse(nom)
-  const ctx = perfCtx || mem?.perfCtx || null
+  // Priorité : contexte explicite (clic depuis une course) > course finie connue
+  // (fiable pour l'historique) > dernier perfCtx mémorisé (peut être une course future).
+  const ctx = perfCtx || ctxFromKnownRace(mem) || mem?.perfCtx || null
 
   const [identity, setIdentity] = useState(null)
   const [history, setHistory] = useState(null)
