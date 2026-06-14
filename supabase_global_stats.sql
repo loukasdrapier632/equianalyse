@@ -38,10 +38,12 @@ $$;
 
 grant execute on function index_trends() to anon;
 
--- Classements d'une saison (toutes pistes confondues) : meilleurs jockeys,
--- entraîneurs et chevaux par victoires. yr = null → toutes les saisons.
--- Le filtre par plage de dates exploite l'index de clé primaire (date, r, c, num).
-create or replace function season_stats(yr int default null)
+-- Classements d'une saison : meilleurs jockeys, entraîneurs et chevaux par victoires.
+-- yr = null → toutes les saisons. fam = 'plat' | 'trot' | 'obstacle' | null (toutes
+-- disciplines) pour distinguer les familles (un driver de trot et un jockey de plat
+-- n'ont rien à faire dans le même classement). Le filtre de dates exploite l'index PK.
+drop function if exists season_stats(int);
+create or replace function season_stats(yr int default null, fam text default null)
 returns jsonb
 language sql
 stable
@@ -49,8 +51,11 @@ as $$
   with rws as (
     select *
     from pmu_perf
-    where yr is null
-       or (date >= make_date(yr, 1, 1) and date < make_date(yr + 1, 1, 1))
+    where (yr is null or (date >= make_date(yr, 1, 1) and date < make_date(yr + 1, 1, 1)))
+      and (fam is null
+        or (fam = 'plat'     and discipline = 'PLAT')
+        or (fam = 'trot'     and discipline in ('ATTELE', 'MONTE'))
+        or (fam = 'obstacle' and discipline in ('HAIE', 'STEEPLECHASE', 'CROSS')))
   ),
   races as (select date, r, c from rws group by date, r, c),
   jockeys as (
@@ -90,7 +95,7 @@ as $$
   );
 $$;
 
-grant execute on function season_stats(int) to anon;
+grant execute on function season_stats(int, text) to anon;
 
 -- Combos Jockey × Entraîneur les plus victorieux sur tout l'index : « quand X drive
 -- pour Y : N courses, V victoires, % ». min_runs = seuil mini de courses ensemble.

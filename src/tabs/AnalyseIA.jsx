@@ -47,7 +47,7 @@ export default function AnalyseIA() {
 
       {course && <CourseChat pmuDate={pmuDate} course={course} />}
       {course && <CrossView pmuDate={pmuDate} course={course} />}
-      {course && <div className="card"><TurfostatsPanel course={course} /></div>}
+      {course && <div className="card"><TurfostatsPanel course={{ ...course, pmuDate }} /></div>}
       {course && <BzhSection pmuDate={pmuDate} course={course} />}
       <EloRanking pmuDate={pmuDate} />
     </div>

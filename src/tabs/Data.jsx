@@ -93,10 +93,13 @@ function JockeyTrainerCombos() {
 // Deux blocs pilotés par un sélecteur de saison partagé : classements jockeys/
 // entraîneurs, top chevaux, volume mensuel et répartition par discipline. Agrégés
 // via les RPC index_trends / season_stats (cf. supabase_global_stats.sql).
+const FAMILIES = [['', 'Toutes disciplines'], ['plat', 'Plat'], ['trot', 'Trot'], ['obstacle', 'Obstacle']]
+
 function GlobalStats() {
   const { openPerson, openHorse } = useApp()
   const [trends, setTrends] = useState(null)
   const [year, setYear] = useState(undefined) // undefined = pas encore initialisé ; null = toutes
+  const [fam, setFam] = useState('') // '' = toutes ; 'plat' | 'trot' | 'obstacle'
   const [season, setSeason] = useState(null)
   const [loading, setLoading] = useState(false)
   const [setupNeeded, setSetupNeeded] = useState(false)
@@ -113,13 +116,13 @@ function GlobalStats() {
     if (year === undefined) return
     let dead = false
     setLoading(true); setSeason(null)
-    seasonStats(year).then((r) => {
+    seasonStats(year, fam || null).then((r) => {
       if (dead) return
       if (!r.available) { if (r.needsSetup) setSetupNeeded(true) } else setSeason(r.stats)
       setLoading(false)
     })
     return () => { dead = true }
-  }, [year])
+  }, [year, fam])
 
   if (!historyConfigured()) return null // Supabase non configuré : sections masquées
 
@@ -135,20 +138,26 @@ function GlobalStats() {
     )
   }
 
-  const yearSelect = trends && (
-    <select className="input-sm" value={year ?? ''} onChange={(e) => setYear(e.target.value === '' ? null : Number(e.target.value))}>
-      <option value="">Toutes les saisons</option>
-      {(trends.years || []).map((y) => (
-        <option key={y.year} value={y.year}>{y.year} · {fmtInt(y.courses)} courses</option>
-      ))}
-    </select>
+  const controls = trends && (
+    <div className="flex flex-wrap gap-2">
+      <select className="input-sm" value={fam} onChange={(e) => setFam(e.target.value)}>
+        {FAMILIES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+      </select>
+      <select className="input-sm" value={year ?? ''} onChange={(e) => setYear(e.target.value === '' ? null : Number(e.target.value))}>
+        <option value="">Toutes les saisons</option>
+        {(trends.years || []).map((y) => (
+          <option key={y.year} value={y.year}>{y.year} · {fmtInt(y.courses)} courses</option>
+        ))}
+      </select>
+    </div>
   )
 
   const s = season
+  const famLabel = (FAMILIES.find(([v]) => v === fam) || [])[1]
 
   return (
     <>
-      <Section title="🏅 Classements de la saison (toutes pistes)" right={yearSelect}>
+      <Section title={`🏅 Classements de la saison · ${famLabel}`} right={controls}>
         {!trends || loading ? (
           <Spinner label="Agrégation de la saison…" />
         ) : !s ? (
@@ -168,14 +177,14 @@ function GlobalStats() {
         )}
       </Section>
 
-      <Section title="🐎 Top chevaux & tendances" right={yearSelect}>
+      <Section title="🐎 Top chevaux & tendances" right={controls}>
         {!trends || loading ? (
           <Spinner label="Calcul des tendances…" />
         ) : (
           <>
             {s?.topChevaux?.length > 0 && (
               <div className="mb-4">
-                <Leaderboard title={`🏆 Chevaux les plus victorieux · ${year ?? 'toutes saisons'}`} rows={s.topChevaux} onName={(n) => openHorse(n)} />
+                <Leaderboard title={`🏆 Chevaux les plus victorieux · ${famLabel} · ${year ?? 'toutes saisons'}`} rows={s.topChevaux} onName={(n) => openHorse(n)} />
               </div>
             )}
 

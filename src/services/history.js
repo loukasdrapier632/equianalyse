@@ -139,11 +139,12 @@ export async function indexTrends() {
   return { available: true, trends: data }
 }
 
-// Classements d'une saison (toutes pistes) : meilleurs jockeys/entraîneurs/chevaux.
-// `year` = null → toutes les saisons. Nécessite supabase_global_stats.sql.
-export async function seasonStats(year = null) {
+// Classements d'une saison : meilleurs jockeys/entraîneurs/chevaux. `year` = null →
+// toutes les saisons. `fam` = 'plat' | 'trot' | 'obstacle' | null (toutes familles de
+// discipline). Nécessite supabase_global_stats.sql.
+export async function seasonStats(year = null, fam = null) {
   if (!sb) return { available: false, reason: 'index PMU non configuré' }
-  const { data, error } = await sb.rpc('season_stats', { yr: year })
+  const { data, error } = await sb.rpc('season_stats', { yr: year, fam })
   if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
   return { available: true, stats: data }
 }
