@@ -4,7 +4,7 @@ import {
   getParticipants, getOrdreArrivee, getPerformances, getCourse, getProgramme,
   normParticipant, parseArrivee, extractHorseHistory, disciplineLabel,
   reunionMeteo, normTerrain, normRaceReport, equipementChips, getRapports,
-  flattenProgramme, computeDecharges, handicapWeightRanks,
+  flattenProgramme, computeDecharges, handicapWeightRanks, getFullPastRace,
 } from '../services/pmu.js'
 import { hippodromeStats, historyConfigured } from '../services/history.js'
 import { hhmm, raceStatus, pmuToIso } from '../utils/dates.js'
@@ -771,27 +771,48 @@ function PersonRank({ title, rows, kind }) {
   )
 }
 
-// Liste des dernières courses du cheval ; un clic ouvre l'arrivée COMPLÈTE de
-// cette course (tous les partants) dans une PAGE dédiée (ArchivedRace).
+// Liste des dernières courses du cheval ; un clic ouvre la PAGE COMPLÈTE de cette
+// course (même vue que depuis l'onglet Archives), en résolvant d'abord ses R/C
+// réels (getFullPastRace). Repli sur la page d'arrivée allégée si introuvable.
 function LastRaces({ history, perfsLoaded, nom }) {
-  const { openArchivedRace } = useApp()
+  const { openCourse, openArchivedRace } = useApp()
+  const [loadingId, setLoadingId] = useState(null)
   if (!perfsLoaded) return <Spinner label="Performances…" />
   if (!history?.length) return <div className="text-sm text-muted py-2">Aucune performance détaillée publiée par PMU pour ce cheval.</div>
+
+  const goRace = async (h) => {
+    setLoadingId(h.id)
+    try {
+      const res = await getFullPastRace(h)
+      if (res?.ref) {
+        openCourse({
+          pmuDate: res.ref.pmuDate, R: res.ref.R, C: res.ref.C,
+          hippodrome: h.hippodrome, libelle: h.nomPrix, discipline: h.discipline, distance: h.distance,
+        })
+      } else {
+        openArchivedRace(h, nom) // repli : page arrivée (course introuvable au programme)
+      }
+    } finally {
+      setLoadingId(null)
+    }
+  }
+
   return (
     <div className="py-1">
-      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses · clic = arrivée complète</div>
+      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses · clic = page de la course</div>
       <ul className="space-y-1">
         {history.slice(0, 5).map((h) => (
           <li key={h.id}>
             <button
-              onClick={() => openArchivedRace(h, nom)}
-              className="w-full flex items-center gap-2 text-sm rounded px-2 py-1 text-left hover:bg-surface"
+              onClick={() => goRace(h)}
+              disabled={loadingId === h.id}
+              className="w-full flex items-center gap-2 text-sm rounded px-2 py-1 text-left hover:bg-surface disabled:opacity-60"
             >
               <span className="text-muted text-xs w-20">{h.date}</span>
               <PosBadge pos={h.position} />
               <span className="flex-1 truncate">{h.hippodrome} · {h.type} · {h.distance ? h.distance + ' m' : ''}</span>
               <span className="text-xs text-muted">{h.ecart}</span>
-              <span className="text-muted text-xs w-3">→</span>
+              <span className="text-muted text-xs w-3">{loadingId === h.id ? '…' : '→'}</span>
             </button>
           </li>
         ))}
