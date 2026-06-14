@@ -13,7 +13,6 @@ import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
 import { confidenceScore, scoreBadge } from '../services/score.js'
 import { layoffInfo, courseProfile, formScore, terrainAffinity, isAffinityStrong, classMove, engagementHandicap, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
-import PastRaceField from './PastRaceField.jsx'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
 import { bzhCourse, equidiaNotes, trackingReport } from '../services/external.js'
 import { eloRank } from '../services/score.js'
@@ -772,33 +771,28 @@ function PersonRank({ title, rows, kind }) {
   )
 }
 
-// Liste des dernières courses du cheval ; chaque ligne déroule l'arrivée
-// COMPLÈTE de cette course (tous les partants) en place, sans changer de page.
+// Liste des dernières courses du cheval ; un clic ouvre l'arrivée COMPLÈTE de
+// cette course (tous les partants) dans une PAGE dédiée (ArchivedRace).
 function LastRaces({ history, perfsLoaded, nom }) {
-  const [open, setOpen] = useState(null)
+  const { openArchivedRace } = useApp()
   if (!perfsLoaded) return <Spinner label="Performances…" />
   if (!history?.length) return <div className="text-sm text-muted py-2">Aucune performance détaillée publiée par PMU pour ce cheval.</div>
   return (
     <div className="py-1">
-      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses · clic = tous les partants</div>
+      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses · clic = arrivée complète</div>
       <ul className="space-y-1">
         {history.slice(0, 5).map((h) => (
           <li key={h.id}>
             <button
-              onClick={() => setOpen(open === h.id ? null : h.id)}
-              className={`w-full flex items-center gap-2 text-sm rounded px-2 py-1 text-left ${open === h.id ? 'bg-surface' : 'hover:bg-surface'}`}
+              onClick={() => openArchivedRace(h, nom)}
+              className="w-full flex items-center gap-2 text-sm rounded px-2 py-1 text-left hover:bg-surface"
             >
               <span className="text-muted text-xs w-20">{h.date}</span>
               <PosBadge pos={h.position} />
               <span className="flex-1 truncate">{h.hippodrome} · {h.type} · {h.distance ? h.distance + ' m' : ''}</span>
               <span className="text-xs text-muted">{h.ecart}</span>
-              <span className="text-muted text-xs w-3">{open === h.id ? '▴' : '▾'}</span>
+              <span className="text-muted text-xs w-3">→</span>
             </button>
-            {open === h.id && (
-              <div className="mt-1 mb-2 px-1">
-                <PastRaceField race={h} highlight={nom} />
-              </div>
-            )}
           </li>
         ))}
       </ul>

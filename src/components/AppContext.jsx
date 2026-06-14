@@ -19,12 +19,13 @@ export function AppProvider({ children }) {
   const openHorse = useCallback((nom, ctx = {}) => push({ kind: 'horse', nom, ...ctx }), [push])
   const openCourse = useCallback((course, { replace: rep = false } = {}) => (rep ? replace : push)({ kind: 'course', course }), [push, replace])
   const openPerson = useCallback((personKind, nom, genyId = null) => push({ kind: 'person', personKind, nom, genyId }), [push])
+  const openArchivedRace = useCallback((race, highlight = null) => push({ kind: 'archivedRace', race, highlight }), [push])
   const openReplay = useCallback((ref) => setReplay(ref), [])
   const closeReplay = useCallback(() => setReplay(null), [])
 
   const value = useMemo(
-    () => ({ tab, setTab, stack, push, pop, replace, openHorse, openCourse, openPerson, watchlistOpen, setWatchlistOpen, replay, openReplay, closeReplay }),
-    [tab, setTab, stack, push, pop, replace, openHorse, openCourse, openPerson, watchlistOpen, replay, openReplay, closeReplay]
+    () => ({ tab, setTab, stack, push, pop, replace, openHorse, openCourse, openPerson, openArchivedRace, watchlistOpen, setWatchlistOpen, replay, openReplay, closeReplay }),
+    [tab, setTab, stack, push, pop, replace, openHorse, openCourse, openPerson, openArchivedRace, watchlistOpen, replay, openReplay, closeReplay]
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
