@@ -100,6 +100,61 @@ app.get(/^\/api\/pmu\/(offline|online)\/(.+)$/, async (req, res) => {
   }
 })
 
+// --- Engagements à venir : index "nom de cheval -> ses courses du jour" --------
+// PMU ne donne pas les partants dans le programme : on scanne chaque course (1 req
+// throttlée + cachée 6h par course, donc une 2e tentative après timeout est rapide).
+// Lourd la 1re fois -> appelé À LA DEMANDE par le client, un jour à la fois.
+const hippoLbl = (h) => (typeof h === 'string' ? h : (h?.libelleCourt || h?.libelle || h?.libelleLong || ''))
+
+app.get('/api/engagements/:date', async (req, res) => {
+  const { date } = req.params
+  if (!/^\d{8}$/.test(date)) return res.status(400).json({ error: 'date invalide' })
+  const key = `engag:${date}`
+  let full = cacheGet(key)
+  if (!full) {
+    try {
+      const prog = await fetchUpstream(`${PMU_OFFLINE}/programme/${date}`, { ttl: 90e3 })
+      const reunions = prog?.programme?.reunions || []
+      const index = {}
+      for (const r of reunions) {
+        const hippo = hippoLbl(r.hippodrome)
+        for (const c of (r.courses || [])) {
+          let parts
+          try {
+            const pData = await fetchUpstream(
+              `${PMU_OFFLINE}/programme/${date}/R${r.numOfficiel}/C${c.numOrdre}/participants`,
+              { ttl: 6 * 3600e3 }
+            )
+            parts = pData?.participants || []
+          } catch { continue }
+          const ctx = {
+            R: r.numOfficiel, C: c.numOrdre, hippodrome: hippo,
+            heure: c.heureDepart || null, discipline: c.specialite || c.discipline || '',
+            libelle: c.libelle || '', partants: parts.length,
+          }
+          for (const p of parts) {
+            const nom = (p.nom || '').toUpperCase().trim()
+            if (!nom) continue
+            ;(index[nom] ||= []).push(ctx)
+          }
+        }
+      }
+      full = { date, index, builtAt: Date.now() }
+      cacheSet(key, full, 6 * 3600e3)
+    } catch (e) {
+      return res.status(502).json({ error: String(e.message || e) })
+    }
+  }
+  // Filtre optionnel ?names=NOM1,NOM2 pour ne renvoyer que les chevaux suivis.
+  if (req.query.names) {
+    const want = new Set(String(req.query.names).split(',').map((s) => s.toUpperCase().trim()).filter(Boolean))
+    const index = {}
+    for (const nom of want) if (full.index[nom]) index[nom] = full.index[nom]
+    return res.json({ date, index, builtAt: full.builtAt })
+  }
+  res.json(full)
+})
+
 // --- Scrapers stats externes (tentative RÉELLE, jamais de données inventées) --
 // Chaque endpoint renvoie { available:true, ... } ou { available:false, reason }.
 
