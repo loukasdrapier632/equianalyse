@@ -2,7 +2,7 @@
 // « Réunions » (accordéon : on déroule la réunion voulue) et « Courses »
 // (toutes les courses à plat, triées par heure de départ).
 import { useEffect, useMemo, useState } from 'react'
-import { getProgramme, flattenProgramme, disciplineLabel } from '../services/pmu.js'
+import { getProgramme, peekProgramme, flattenProgramme, disciplineLabel } from '../services/pmu.js'
 import { toPmuDate, fromPmuDate, hhmm, raceStatus, frDate } from '../utils/dates.js'
 import { metres } from '../utils/format.js'
 import { useApp } from '../components/AppContext.jsx'
@@ -16,13 +16,15 @@ export default function Today() {
     const d = new Date(); d.setDate(d.getDate() + dayOffset)
     return toPmuDate(d)
   }, [dayOffset])
-  const [prog, setProg] = useState(null)
+  // Init synchrone depuis le cache : pas de flash de spinner quand on revient sur
+  // l'onglet ou qu'on change de jour déjà consulté.
+  const [prog, setProg] = useState(() => peekProgramme(pmuDate))
   const [error, setError] = useState(null)
   const [view, setView] = useState('reunions') // 'reunions' | 'courses'
 
   useEffect(() => {
     let dead = false
-    setProg(null); setError(null) // repart propre à chaque changement de jour
+    setProg(peekProgramme(pmuDate)); setError(null) // cache immédiat si dispo, sinon spinner
     const load = (fresh) =>
       getProgramme(pmuDate, { fresh })
         .then((d) => !dead && (setProg(d), setError(null)))

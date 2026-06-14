@@ -39,6 +39,10 @@ export function getProgramme(pmuDate, { fresh = false } = {}) {
   return cached(key, TTL.PROGRAMME, () => fetchJson(`offline/programme/${pmuDate}`))
 }
 
+// Lecture SYNCHRONE du programme en cache (ou null). Permet d'afficher immédiatement
+// les données déjà connues au montage d'un onglet, sans flash de spinner.
+export const peekProgramme = (pmuDate) => cacheGet(`prog:${pmuDate}`)
+
 export function getCourse(pmuDate, R, C) {
   return fetchJson(`offline/programme/${pmuDate}/R${R}/C${C}`, { allow404: true }).catch(() => null)
 }

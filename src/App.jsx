@@ -1,26 +1,28 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { AppProvider, useApp } from './components/AppContext.jsx'
 import Nav from './components/Nav.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import WatchlistPanel from './components/WatchlistPanel.jsx'
 import ReplayPanel from './components/ReplayPanel.jsx'
 import { Spinner } from './components/ui.jsx'
+import { load, prefetchAll } from './services/prefetch.js'
 import Today from './tabs/Today.jsx'
 
 // Today reste chargé d'emblée (onglet par défaut/prioritaire). Tout le reste est
 // découpé en chunks chargés à la demande : ça sort Recharts et les grosses vues
-// du bundle initial (cold start Render + PWA iPhone).
-const CourseView = lazy(() => import('./components/CourseView.jsx'))
-const HorseSheet = lazy(() => import('./components/HorseSheet.jsx'))
-const PersonSheet = lazy(() => import('./components/PersonSheet.jsx'))
-const ArchivedRace = lazy(() => import('./components/ArchivedRace.jsx'))
-const Search = lazy(() => import('./tabs/Search.jsx'))
-const HommeChevaux = lazy(() => import('./tabs/HommeChevaux.jsx'))
-const BaisseCote = lazy(() => import('./tabs/BaisseCote.jsx'))
-const Media = lazy(() => import('./tabs/Media.jsx'))
-const Journal = lazy(() => import('./tabs/Journal.jsx'))
-const Archives = lazy(() => import('./tabs/Archives.jsx'))
-const Data = lazy(() => import('./tabs/Data.jsx'))
+// du bundle initial (cold start Render + PWA iPhone). Les loaders viennent de
+// prefetch.js pour que le préchargement vise EXACTEMENT les chunks de lazy().
+const CourseView = lazy(load.CourseView)
+const HorseSheet = lazy(load.HorseSheet)
+const PersonSheet = lazy(load.PersonSheet)
+const ArchivedRace = lazy(load.ArchivedRace)
+const Search = lazy(load.recherche)
+const HommeChevaux = lazy(load.hommeschevaux)
+const BaisseCote = lazy(load.baisses)
+const Media = lazy(load.media)
+const Journal = lazy(load.journal)
+const Archives = lazy(load.archives)
+const Data = lazy(load.data)
 
 const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, media: Media, journal: Journal, archives: Archives, data: Data }
 
@@ -44,6 +46,9 @@ function Main() {
 }
 
 export default function App() {
+  // Précharge en arrière-plan tous les chunks d'onglets/vues dès que le thread est
+  // libre : les clics suivants n'attendent plus le réseau (latence iPhone/PWA).
+  useEffect(() => { prefetchAll() }, [])
   return (
     <AppProvider>
       <Nav />

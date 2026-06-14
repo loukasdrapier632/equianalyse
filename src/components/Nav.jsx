@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { useApp } from './AppContext.jsx'
 import { getTheme, setTheme } from '../services/theme.js'
+import { prefetchTab } from '../services/prefetch.js'
 
 const TABS = [
   ['aujourdhui', "Aujourd'hui"],
@@ -51,6 +52,7 @@ export default function Nav() {
             <button
               key={id}
               onClick={() => setTab(id)}
+              onPointerDown={() => prefetchTab(id)}
               className={`heading text-sm px-4 py-1.5 rounded-t-lg whitespace-nowrap transition ${
                 tab === id ? 'bg-gold text-ink font-semibold' : 'text-white/85 hover:bg-white/10'
               }`}
