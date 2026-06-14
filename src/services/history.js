@@ -25,6 +25,21 @@ const COL = { jockey: 'jockey_norm', entraineur: 'entraineur_norm', cheval: 'che
 const GALOP_DISC = /^(PLAT|HAIE|STEEPLE|CROSS|OBSTACLE)/i
 const isGalopDisc = (d) => GALOP_DISC.test(String(d || ''))
 
+// Écarte de l'index l'homonyme de l'autre famille pour un cheval (pure & testable).
+// `perfs` triées par date DÉCROISSANTE. `galop` (true|false|null) = famille imposée
+// par l'appelant ; si null pour un cheval, on la déduit de la course la plus récente.
+// Un cheval ne courant que dans UNE famille, le filtre ne masque jamais ses propres
+// courses, seulement celles de l'homonyme. Les personnes (jockey/entraîneur) ne sont
+// jamais filtrées : elles officient en trot ET en galop.
+export function filterHomonymFamily(kind, perfs, galop = null) {
+  if (kind === 'cheval' && galop === null) {
+    const recent = perfs.find((p) => p.discipline)
+    if (recent) galop = isGalopDisc(recent.discipline)
+  }
+  if (galop === null) return perfs
+  return perfs.filter((p) => !p.discipline || isGalopDisc(p.discipline) === galop)
+}
+
 // Historique profond d'une personne/cheval depuis l'index PMU.
 // `opts.galop` (true|false|null) : filtre la famille de discipline (cheval homonyme).
 // Renvoie { available, perfs[] } ; perfs au format attendu par perfBreakdown.
@@ -46,8 +61,9 @@ export async function deepHistory(kind, pmuName, { galop = null } = {}) {
     cheval: r.cheval, jockey: r.jockey, entraineur: r.entraineur,
     cote: r.cote, nbPartants: r.nb_partants,
   }))
-  // Écarte les courses de l'autre famille (homonyme) ; garde les lignes sans discipline.
-  if (galop !== null) perfs = perfs.filter((p) => !p.discipline || isGalopDisc(p.discipline) === galop)
+  // Écarte l'homonyme de l'autre famille (cf. filterHomonymFamily) ; pour une fiche
+  // ouverte sans contexte (recherche/suivis) la famille est déduite de la + récente.
+  perfs = filterHomonymFamily(kind, perfs, galop)
   return { available: true, perfs }
 }
 
