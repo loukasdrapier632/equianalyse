@@ -4,14 +4,14 @@ import {
   getParticipants, getOrdreArrivee, getPerformances, getCourse, getProgramme,
   normParticipant, parseArrivee, extractHorseHistory, disciplineLabel,
   reunionMeteo, normTerrain, normRaceReport, equipementChips, getRapports,
-  flattenProgramme, computeDecharges, handicapWeightRanks, getFullPastRace,
+  flattenProgramme, computeDecharges, getFullPastRace,
 } from '../services/pmu.js'
 import { hippodromeStats, historyConfigured } from '../services/history.js'
 import { hhmm, raceStatus, pmuToIso } from '../utils/dates.js'
 import { metres, cote as fmtCote, euros } from '../utils/format.js'
 import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
-import { layoffInfo, courseProfile, formScore, terrainAffinity, isAffinityStrong, classMove, engagementHandicap, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
+import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
 import { bzhCourse, equidiaNotes, trackingReport } from '../services/external.js'
 import { useApp } from './AppContext.jsx'
@@ -19,9 +19,6 @@ import { Spinner, ErrorBanner, HorseName, FollowStar, PosBadge, StatusChip, Casa
 import { OddsSparkline } from './charts.jsx'
 import RaceRating from './RaceRating.jsx'
 import { CourseCordesInner } from './CordesPanel.jsx'
-
-// Formate une proportion 0..1 en pourcentage lisible (ex. 0.78 -> « 78 % »).
-const pct01 = (x) => `${Math.round((x || 0) * 100)} %`
 
 export default function CourseView({ course }) {
   const { pmuDate, R, C } = course
@@ -119,7 +116,6 @@ export default function CourseView({ course }) {
   const allCotes = useMemo(() => (parts || []).filter((p) => p.cote != null && !p.nonPartant).map((p) => p.cote), [parts])
   // Décharges déduites + présence de valeurs handicap (colonne Valeur affichée seulement alors).
   const decharges = useMemo(() => computeDecharges(parts || []), [parts])
-  const weightRanks = useMemo(() => handicapWeightRanks(parts || []), [parts])
   const hasValeur = useMemo(() => (parts || []).some((p) => p.valeur != null), [parts])
   const allocation = detail?.montantPrix || detail?.montantTotalOffert || null
   // Évolution prédite du terrain (météo prévue + état actuel).
@@ -206,7 +202,7 @@ export default function CourseView({ course }) {
                     key={p.num} p={p} ctx={{ pmuDate, R, C }} allCotes={allCotes}
                     perfs={perfs} bzh={bzh}
                     cond={{ hippodrome: course.hippodrome, distance: course.distance, terrain: terrain?.intitule || terrain?.typePiste || null, allocation }}
-                    hasValeur={hasValeur} decharge={decharges.get(p.num)} weightPct={weightRanks.get(p.num)}
+                    hasValeur={hasValeur} decharge={decharges.get(p.num)}
                     outlook={outlook}
                     eqNote={eq?.notes?.[p.num]}
                     expanded={expanded === p.num}
@@ -259,7 +255,7 @@ export default function CourseView({ course }) {
   )
 }
 
-function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, weightPct, outlook, eqNote, expanded, onExpand, openHorse }) {
+function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, outlook, eqNote, expanded, onExpand, openHorse }) {
   const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
   const history = useMemo(() => (perfs ? extractHorseHistory(perfs, p.nom) : null), [perfs, p.nom])
   const layoff = useMemo(() => (history ? layoffInfo(history, pmuToIso(ctx.pmuDate)) : null), [history, ctx.pmuDate])
@@ -273,14 +269,6 @@ function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, w
     [history, outlook]
   )
   const futureAffinityStrong = isAffinityStrong(futureAffinity)
-  const cls = useMemo(() => (history ? classMove(history, cond?.allocation) : null), [history, cond])
-  // Engagement au handicap : forme récente (≥ 3 sorties pour être fiable) vs place dans les poids.
-  const engagement = useMemo(() => {
-    if (weightPct == null || !history) return null
-    const ran = history.filter((h) => h.position != null)
-    if (ran.length < 3) return null
-    return engagementHandicap(formScore(history), weightPct)
-  }, [history, weightPct])
   const equip = useMemo(() => equipementChips(p), [p])
   // Contexte enrichi pour la fiche cheval : conditions du jour (verdicts) + allocation (catégorie).
   const horseCtx = { ...ctx, hippodrome: cond?.hippodrome, distance: cond?.distance, terrain: cond?.terrain, allocation: cond?.allocation }
@@ -353,26 +341,6 @@ function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, w
                 title={`Terrain annoncé en évolution vers ${outlook.toShort} (météo) — sur ${futureAffinity.label} : ${futureAffinity.wins} victoire(s), ${futureAffinity.podiums} placé(s) en ${futureAffinity.runs} sortie(s)`}
               >
                 {outlook.dir === 'worse' ? '🌧️' : '☀️'} Aime le terrain annoncé
-              </span>
-            )}
-            {cls && cls.dir !== 'stable' && (
-              <span
-                className={`chip text-[10px] ${cls.dir === 'up' ? 'bg-rose-50 text-rose-700' : 'bg-green-soft text-green'}`}
-                title={`Allocation ${money(cls.allocation)} € vs médiane de ses ${cls.n} dernières sorties (${money(cls.reference)} €) — ${cls.dir === 'up' ? 'catégorie plus relevée' : 'catégorie plus accessible'}`}
-              >
-                {cls.dir === 'up' ? '📈 Montée de catégorie' : '📉 Descente de catégorie'}
-              </span>
-            )}
-            {engagement?.status && (
-              <span
-                className={`chip text-[10px] ${engagement.status === 'bien' ? 'bg-green text-white' : 'bg-rose-50 text-rose-700'}`}
-                title={
-                  engagement.status === 'bien'
-                    ? `Bien engagé : en forme (${pct01(engagement.form)}) alors qu'il porte peu pour ce handicap (poids ${pct01(engagement.weightPct)} de l'échelle)`
-                    : `Surchargé : haut du handicap (poids ${pct01(engagement.weightPct)} de l'échelle) mais forme récente modeste (${pct01(engagement.form)})`
-                }
-              >
-                {engagement.status === 'bien' ? '🟢 Bien engagé' : '🔴 Surchargé'}
               </span>
             )}
             {eqNote?.note && (
