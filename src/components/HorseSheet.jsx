@@ -6,7 +6,7 @@ import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
 import { turfoStats, bzhCourse } from '../services/external.js'
-import { horseStats, radarProfile } from '../services/stats.js'
+import { horseStats, radarProfile, preferredConditions, conditionVerdicts, classMove, reductionKmSeconds, fmtReductionKm, trotSpeedIndex } from '../services/stats.js'
 import { euros, ordinal } from '../utils/format.js'
 import { useApp } from './AppContext.jsx'
 import { Section, Spinner, EmptyState, PosBadge, Badge, Casaque, PersonName } from './ui.jsx'
@@ -99,6 +99,9 @@ export default function HorseSheet({ nom, perfCtx }) {
   const id = identity || mem?.identity || null
   const hist = history || []
   const stats = useMemo(() => horseStats(hist), [hist])
+  const preferred = useMemo(() => preferredConditions(stats), [stats])
+  const verdicts = useMemo(() => conditionVerdicts(hist, ctx || {}), [hist, ctx])
+  const cls = useMemo(() => classMove(hist, ctx?.allocation), [hist, ctx])
   const followed = isFollowed(nom)
 
   return (
@@ -174,6 +177,9 @@ export default function HorseSheet({ nom, perfCtx }) {
               <Kpi label="Gains carrière" value={id?.gainsCarriere != null ? euros(id.gainsCarriere) : '—'} />
             </div>
           </Section>
+
+          {/* Conditions : prédilection + verdict sur la course du jour */}
+          <ConditionsPanel preferred={preferred} verdicts={verdicts} cls={cls} hasHistory={stats.courses >= 4} />
 
           {/* Historique réel */}
           <HistoryTable hist={hist} loading={loading} nom={nom} />
@@ -253,12 +259,93 @@ function Kpi({ label, value, gold }) {
   )
 }
 
+// --- Conditions : prédilection + verdict sur la course du jour ----------------
+const VERDICT_UI = {
+  ideal: { icon: '✅', cls: 'bg-green text-white', word: 'idéale' },
+  good: { icon: '👍', cls: 'bg-green-soft text-green', word: 'favorable' },
+  neutral: { icon: '➖', cls: 'bg-page text-muted border border-line', word: 'sans préférence' },
+  bad: { icon: '⚠️', cls: 'bg-rose-50 text-rose-700', word: 'défavorable' },
+  unknown: { icon: '❔', cls: 'bg-page text-muted border border-line', word: 'inédite' },
+}
+const pct = (x) => Math.round((x || 0) * 100)
+
+function PrefRow({ label, p }) {
+  if (!p) return null
+  return (
+    <div className="flex items-center gap-2 text-sm flex-wrap">
+      <span className="text-xs text-muted w-24">{label}</span>
+      <span className="font-semibold text-green-deep">{p.label}</span>
+      <span className="text-xs text-muted">· {p.podiums}/{p.runs} placé{p.wins ? ` · ${p.wins} V` : ''} ({pct(p.tauxPodium)} %)</span>
+    </div>
+  )
+}
+
+function ConditionsPanel({ preferred, verdicts, cls, hasHistory }) {
+  const hasPref = preferred && (preferred.distance || preferred.terrain || preferred.hippodrome)
+  const showCls = cls && cls.dir !== 'stable'
+  const showToday = !!verdicts || showCls
+  if (!hasPref && !showToday) return null
+  return (
+    <Section title="Conditions">
+      {showToday && (
+        <div className="space-y-1.5 mb-3">
+          <div className="text-xs font-semibold text-muted uppercase">Sur les conditions de la course du jour</div>
+          {verdicts?.verdicts.map((v) => {
+            const ui = VERDICT_UI[v.status] || VERDICT_UI.neutral
+            return (
+              <div key={v.dim} className="flex items-center gap-2 text-sm flex-wrap">
+                <span className={`chip text-[11px] ${ui.cls}`}>{ui.icon} {v.label} {ui.word}</span>
+                <span className="text-muted">{v.value}</span>
+                {v.runs > 0
+                  ? <span className="text-xs text-muted">· {v.podiums}/{v.runs} placé{v.wins ? ` · ${v.wins} V` : ''} ({pct(v.rate)} %)</span>
+                  : <span className="text-xs text-muted">· jamais couru dans ces conditions</span>}
+              </div>
+            )
+          })}
+          {showCls && (
+            <div className="flex items-center gap-2 text-sm flex-wrap">
+              <span className={`chip text-[11px] ${cls.dir === 'up' ? 'bg-rose-50 text-rose-700' : 'bg-green-soft text-green'}`}>
+                {cls.dir === 'up' ? '📈 Montée de catégorie' : '📉 Descente de catégorie'}
+              </span>
+              <span className="text-xs text-muted">allocation {euros(cls.allocation)} vs médiane {euros(cls.reference)} de ses {cls.n} dernières sorties</span>
+            </div>
+          )}
+          {verdicts && (
+            <div className="text-[10px] text-muted">Comparé à sa moyenne de {pct(verdicts.baseline)} % de places sur tout son historique réel.</div>
+          )}
+        </div>
+      )}
+      {hasPref && (
+        <div className="space-y-1">
+          <div className="text-xs font-semibold text-muted uppercase">Conditions de prédilection</div>
+          <PrefRow label="Distance" p={preferred.distance} />
+          <PrefRow label="Terrain" p={preferred.terrain} />
+          <PrefRow label="Hippodrome" p={preferred.hippodrome} />
+          {!hasHistory && <div className="text-[10px] text-muted">Échantillon limité — à confirmer sur plus de courses.</div>}
+        </div>
+      )}
+    </Section>
+  )
+}
+
 // Tableau des 10 dernières courses : chaque ligne déroule en place l'arrivée
 // COMPLÈTE de la course (tous les partants), sans changer de page.
+function SpeedCell({ sec }) {
+  const idx = trotSpeedIndex(sec)
+  const cls = idx >= 75 ? 'bg-green-soft text-green' : idx >= 55 ? 'bg-gold-soft text-gold-deep' : 'bg-page text-muted border border-line'
+  return (
+    <span className={`chip text-[11px] font-mono ${cls}`} title={`Indice vitesse ${idx}/100 · réduction ${fmtReductionKm(sec)} au km`}>
+      {fmtReductionKm(sec)}
+    </span>
+  )
+}
+
 function HistoryTable({ hist, loading, nom }) {
   const [sel, setSel] = useState(0)
   const [expanded, setExpanded] = useState(null)
   const rows = hist // historique réel complet publié par PMU (profondeur variable selon le cheval)
+  const showSpeed = rows.some((h) => h.reductionKm != null)
+  const nCols = 11 + (showSpeed ? 1 : 0)
   const toggle = (h) => setExpanded((e) => (e === h.id ? null : h.id))
 
   const onKey = (e) => {
@@ -284,6 +371,7 @@ function HistoryTable({ hist, loading, nom }) {
                 <th className="th">Date</th><th className="th">Hippodrome</th><th className="th hidden sm:table-cell">Type</th>
                 <th className="th hidden lg:table-cell">Prix</th>
                 <th className="th">Dist.</th><th className="th hidden sm:table-cell">Terrain</th>
+                {showSpeed && <th className="th hidden sm:table-cell" title="Réduction kilométrique (vitesse normalisée par km)">Vitesse</th>}
                 <th className="th hidden md:table-cell">Alloc.</th>
                 <th className="th">Place</th><th className="th hidden md:table-cell">Jockey</th><th className="th">Écart</th><th className="th w-6"></th>
               </tr>
@@ -304,6 +392,11 @@ function HistoryTable({ hist, loading, nom }) {
                     <td className="td hidden lg:table-cell text-xs text-muted max-w-[180px] truncate" title={h.nomPrix}>{h.nomPrix || '—'}</td>
                     <td className="td text-sm">{h.distance ? h.distance + ' m' : '—'}</td>
                     <td className="td hidden sm:table-cell text-sm">{h.terrain}</td>
+                    {showSpeed && (
+                      <td className="td hidden sm:table-cell text-sm whitespace-nowrap">
+                        {(() => { const s = reductionKmSeconds(h.reductionKm); return s ? <SpeedCell sec={s} /> : <span className="text-muted">—</span> })()}
+                      </td>
+                    )}
                     <td className="td hidden md:table-cell text-xs text-muted whitespace-nowrap">{h.allocation != null ? euros(h.allocation) : '—'}</td>
                     <td className="td"><PosBadge pos={h.position} /></td>
                     <td className="td hidden md:table-cell text-sm"><PersonName nom={h.jockey} kind="jockey" /></td>
@@ -312,7 +405,7 @@ function HistoryTable({ hist, loading, nom }) {
                   </tr>
                   {expanded === h.id && (
                     <tr>
-                      <td colSpan={11} className="td bg-page/60">
+                      <td colSpan={nCols} className="td bg-page/60">
                         <PastRaceField race={h} highlight={nom} />
                       </td>
                     </tr>

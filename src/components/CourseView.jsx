@@ -4,7 +4,7 @@ import {
   getParticipants, getOrdreArrivee, getPerformances, getCourse, getProgramme,
   normParticipant, parseArrivee, extractHorseHistory, disciplineLabel,
   reunionMeteo, normTerrain, normRaceReport, equipementChips, getRapports,
-  flattenProgramme,
+  flattenProgramme, computeDecharges, handicapWeightRanks,
 } from '../services/pmu.js'
 import { hippodromeStats, historyConfigured } from '../services/history.js'
 import { hhmm, raceStatus, pmuToIso } from '../utils/dates.js'
@@ -12,7 +12,7 @@ import { metres, cote as fmtCote, euros } from '../utils/format.js'
 import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
 import { confidenceScore, scoreBadge } from '../services/score.js'
-import { layoffInfo, courseProfile, formScore, terrainAffinity, isAffinityStrong } from '../services/stats.js'
+import { layoffInfo, courseProfile, formScore, terrainAffinity, isAffinityStrong, classMove, engagementHandicap, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
 import PastRaceField from './PastRaceField.jsx'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
 import { bzhCourse, equidiaNotes, trackingReport } from '../services/external.js'
@@ -23,6 +23,9 @@ import { OddsSparkline } from './charts.jsx'
 import RaceRating from './RaceRating.jsx'
 import { CourseCordesInner } from './CordesPanel.jsx'
 import TurfostatsPanel from './TurfostatsPanel.jsx'
+
+// Formate une proportion 0..1 en pourcentage lisible (ex. 0.78 -> « 78 % »).
+const pct01 = (x) => `${Math.round((x || 0) * 100)} %`
 
 export default function CourseView({ course }) {
   const { pmuDate, R, C } = course
@@ -119,6 +122,14 @@ export default function CourseView({ course }) {
   }, [pmuDate, R, C])
 
   const allCotes = useMemo(() => (parts || []).filter((p) => p.cote != null && !p.nonPartant).map((p) => p.cote), [parts])
+  // Décharges déduites + présence de valeurs handicap (colonne Valeur affichée seulement alors).
+  const decharges = useMemo(() => computeDecharges(parts || []), [parts])
+  const weightRanks = useMemo(() => handicapWeightRanks(parts || []), [parts])
+  const hasValeur = useMemo(() => (parts || []).some((p) => p.valeur != null), [parts])
+  const allocation = detail?.montantPrix || detail?.montantTotalOffert || null
+  // Évolution prédite du terrain (météo prévue + état actuel).
+  const terrainStr = terrain?.intitule || terrain?.typePiste || null
+  const outlook = useMemo(() => terrainOutlook(meteo, terrainStr), [meteo, terrainStr])
 
   const sibIndex = siblings ? siblings.findIndex((x) => x.C === C) : -1
   const prevCourse = sibIndex > 0 ? siblings[sibIndex - 1] : null
@@ -155,7 +166,7 @@ export default function CourseView({ course }) {
           </div>
         </div>
 
-        {(meteo || terrain) && <RaceConditions meteo={meteo} terrain={terrain} />}
+        {(meteo || terrain) && <RaceConditions meteo={meteo} terrain={terrain} outlook={outlook} />}
         {detail && <CourseConditions detail={detail} />}
 
         {error && <div className="p-3"><ErrorBanner message={error} /></div>}
@@ -200,6 +211,7 @@ export default function CourseView({ course }) {
                   <th className="th hidden sm:table-cell">Jockey</th>
                   <th className="th hidden md:table-cell">Entraîneur</th>
                   <th className="th hidden md:table-cell">Poids</th>
+                  {hasValeur && <th className="th hidden md:table-cell" title="Valeur handicap (rating PMU)">Valeur</th>}
                   <th className="th hidden sm:table-cell">Corde</th>
                   <th className="th">Cote</th>
                   {bzh && <th className="th">ELO</th>}
@@ -213,7 +225,9 @@ export default function CourseView({ course }) {
                   <PartantRow
                     key={p.num} p={p} ctx={{ pmuDate, R, C }} allCotes={allCotes}
                     showScore={showScore} perfs={perfs} bzh={bzh}
-                    cond={{ hippodrome: course.hippodrome, distance: course.distance, terrain: terrain?.intitule || terrain?.typePiste || null }}
+                    cond={{ hippodrome: course.hippodrome, distance: course.distance, terrain: terrain?.intitule || terrain?.typePiste || null, allocation }}
+                    hasValeur={hasValeur} decharge={decharges.get(p.num)} weightPct={weightRanks.get(p.num)}
+                    outlook={outlook}
                     eqNote={eq?.notes?.[p.num]}
                     expanded={expanded === p.num}
                     onExpand={() => setExpanded(expanded === p.num ? null : p.num)}
@@ -265,7 +279,7 @@ export default function CourseView({ course }) {
   )
 }
 
-function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, eqNote, expanded, onExpand, openHorse }) {
+function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, hasValeur, decharge, weightPct, outlook, eqNote, expanded, onExpand, openHorse }) {
   const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
   const history = useMemo(() => (perfs ? extractHorseHistory(perfs, p.nom) : null), [perfs, p.nom])
   const layoff = useMemo(() => (history ? layoffInfo(history, pmuToIso(ctx.pmuDate)) : null), [history, ctx.pmuDate])
@@ -273,7 +287,23 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, eqNote, exp
   const profileStrong = isProfileStrong(profile)
   const affinity = useMemo(() => (history ? terrainAffinity(history, cond?.terrain) : null), [history, cond])
   const affinityStrong = isAffinityStrong(affinity)
+  // Affinité pour le terrain ANNONCÉ (si la météo doit le faire évoluer).
+  const futureAffinity = useMemo(
+    () => (history && outlook ? terrainAffinity(history, outlook.to.label) : null),
+    [history, outlook]
+  )
+  const futureAffinityStrong = isAffinityStrong(futureAffinity)
+  const cls = useMemo(() => (history ? classMove(history, cond?.allocation) : null), [history, cond])
+  // Engagement au handicap : forme récente (≥ 3 sorties pour être fiable) vs place dans les poids.
+  const engagement = useMemo(() => {
+    if (weightPct == null || !history) return null
+    const ran = history.filter((h) => h.position != null)
+    if (ran.length < 3) return null
+    return engagementHandicap(formScore(history), weightPct)
+  }, [history, weightPct])
   const equip = useMemo(() => equipementChips(p), [p])
+  // Contexte enrichi pour la fiche cheval : conditions du jour (verdicts) + allocation (catégorie).
+  const horseCtx = { ...ctx, hippodrome: cond?.hippodrome, distance: cond?.distance, terrain: cond?.terrain, allocation: cond?.allocation }
   const bzhHorse = bzh?.horses?.find((h) => h.num === p.num)
   const eloNorm = bzhHorse ? eloRank(bzhHorse.eloCheval, bzh.horses.map((h) => h.eloCheval)) : null
   // Écurie en forme : taux de victoire récent de l'entraîneur (stats turf.bzh déjà chargées).
@@ -281,7 +311,7 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, eqNote, exp
   const ecurieForme = ts?.tauxVictoire != null && ts.tauxVictoire >= 25 && (ts.courses || 0) >= 10 ? ts : null
   const score = showScore ? confidenceScore(p, { history, allCotes, elo: eloNorm }) : null
   const badge = scoreBadge(score)
-  const nCols = 9 + (bzh ? 1 : 0) + (showScore ? 1 : 0)
+  const nCols = 9 + (hasValeur ? 1 : 0) + (bzh ? 1 : 0) + (showScore ? 1 : 0)
   return (
     <>
       <tr className={`${p.nonPartant ? 'opacity-40 line-through' : ''} hover:bg-green-soft/40`}>
@@ -290,7 +320,7 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, eqNote, exp
           <span className="inline-flex items-center gap-1.5 flex-wrap">
             <Casaque url={p.casaque} alt={`Casaque ${p.nom}`} />
             <FollowStar nom={p.nom} size="text-base" />
-            <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: ctx })} />
+            <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: horseCtx })} />
             {layoff?.isReappearance && (
               <span
                 className="chip bg-gold-soft text-gold-deep text-[10px]"
@@ -333,6 +363,34 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, eqNote, exp
                 💧 Aime ce terrain
               </span>
             )}
+            {futureAffinityStrong && (
+              <span
+                className="chip bg-sky-100 text-sky-800 text-[10px]"
+                title={`Terrain annoncé en évolution vers ${outlook.toShort} (météo) — sur ${futureAffinity.label} : ${futureAffinity.wins} victoire(s), ${futureAffinity.podiums} placé(s) en ${futureAffinity.runs} sortie(s)`}
+              >
+                {outlook.dir === 'worse' ? '🌧️' : '☀️'} Aime le terrain annoncé
+              </span>
+            )}
+            {cls && cls.dir !== 'stable' && (
+              <span
+                className={`chip text-[10px] ${cls.dir === 'up' ? 'bg-rose-50 text-rose-700' : 'bg-green-soft text-green'}`}
+                title={`Allocation ${money(cls.allocation)} € vs médiane de ses ${cls.n} dernières sorties (${money(cls.reference)} €) — ${cls.dir === 'up' ? 'catégorie plus relevée' : 'catégorie plus accessible'}`}
+              >
+                {cls.dir === 'up' ? '📈 Montée de catégorie' : '📉 Descente de catégorie'}
+              </span>
+            )}
+            {engagement?.status && (
+              <span
+                className={`chip text-[10px] ${engagement.status === 'bien' ? 'bg-green text-white' : 'bg-rose-50 text-rose-700'}`}
+                title={
+                  engagement.status === 'bien'
+                    ? `Bien engagé : en forme (${pct01(engagement.form)}) alors qu'il porte peu pour ce handicap (poids ${pct01(engagement.weightPct)} de l'échelle)`
+                    : `Surchargé : haut du handicap (poids ${pct01(engagement.weightPct)} de l'échelle) mais forme récente modeste (${pct01(engagement.form)})`
+                }
+              >
+                {engagement.status === 'bien' ? '🟢 Bien engagé' : '🔴 Surchargé'}
+              </span>
+            )}
             {eqNote?.note && (
               <span className="chip bg-green-soft text-green-deep text-[10px]" title="Note Avant course Equidia disponible — déplier">
                 📝 Avant course{eqNote.noteEquidia != null ? ` · note ${eqNote.noteEquidia}/5` : ''}
@@ -349,7 +407,22 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, eqNote, exp
         <td className="td hidden md:table-cell text-sm text-muted">
           <PersonName nom={p.entraineur} kind="entraineur" />
         </td>
-        <td className="td hidden md:table-cell text-sm">{p.poids != null ? p.poids + ' kg' : '—'}</td>
+        <td className="td hidden md:table-cell text-sm whitespace-nowrap">
+          {p.poids != null ? p.poids + ' kg' : '—'}
+          {decharge && (
+            <span
+              className="chip bg-gold-soft text-gold-deep text-[10px] ml-1"
+              title={`Décharge de ${String(decharge).replace('.', ',')} kg (réduction de poids accordée au jockey/apprenti), déduite des valeurs handicap`}
+            >
+              −{String(decharge).replace('.', ',')}
+            </span>
+          )}
+        </td>
+        {hasValeur && (
+          <td className="td hidden md:table-cell text-sm">
+            {p.valeur != null ? <span className="font-semibold">{String(p.valeur).replace('.', ',')}</span> : '—'}
+          </td>
+        )}
         <td className="td hidden sm:table-cell text-sm">{p.corde ?? '—'}</td>
         <td className="td">
           <div className="flex items-center gap-1.5">
@@ -438,9 +511,17 @@ function meteoEmoji(ciel) {
 }
 
 // Bandeau conditions de course : météo réelle (réunion) + état du terrain (galop).
-function RaceConditions({ meteo, terrain }) {
+function RaceConditions({ meteo, terrain, outlook }) {
   return (
     <div className="px-4 py-2 flex flex-wrap items-center gap-2 border-b border-line bg-page/40 text-sm">
+      {outlook && (
+        <span
+          className={`chip ${outlook.dir === 'worse' ? 'bg-sky-100 text-sky-800' : 'bg-gold-soft text-gold-deep'}`}
+          title={`Prévision : ${outlook.ciel || 'météo annoncée'} — le terrain devrait évoluer de ${outlook.from.label.replace(/^terrain /, '')} vers ${outlook.toShort}. Indicatif (météo prévisionnelle PMU).`}
+        >
+          {outlook.dir === 'worse' ? '🌧️' : '☀️'} Terrain : évolution annoncée vers {outlook.toShort}
+        </span>
+      )}
       {meteo && (
         <span className="chip bg-surface border border-line" title={meteo.cielLong}>
           {meteoEmoji(meteo.cielCourt)} {meteo.cielCourt}
@@ -493,6 +574,7 @@ function CourseConditions({ detail }) {
   const cat = prettyCategorie(detail.categorieParticularite)
   const corde = prettyCorde(detail.corde)
   const chrono = fmtChrono(detail.dureeCourse)
+  const speed = raceSpeed(detail.dureeCourse, detail.distance)
   const repartition = [
     detail.montantOffert1er, detail.montantOffert2eme, detail.montantOffert3eme,
     detail.montantOffert4eme, detail.montantOffert5eme,
@@ -512,6 +594,14 @@ function CourseConditions({ detail }) {
         )}
         {chrono && (
           <span className="chip bg-green-soft text-green" title="Temps du 1er">⏱ Temps du 1er : {chrono}</span>
+        )}
+        {speed && (
+          <span
+            className="chip bg-green-soft text-green"
+            title="Vitesse moyenne du 1er — niveau chronométrique de la course (comparable entre hippodromes)"
+          >
+            🚀 {speed.kmh.toFixed(1).replace('.', ',')} km/h · réduction {fmtReductionKm(speed.secPerKm)}/km
+          </span>
         )}
       </div>
       {total > 0 && (
@@ -844,16 +934,24 @@ function Resultats({ arrivee, parts, openHorse, ctx, report }) {
         <tbody>
           {arrivee.map((a) => {
             const p = parts.find((x) => x.num === a.num)
+            const unlucky = p?.commentaire ? unluckyRun(p.commentaire) : null
+            const flag = unlucky?.follow && a.position !== 1
             return (
               <Fragment key={a.position}>
-                <tr className={a.position === 1 ? 'bg-gold-soft/60' : ''}>
+                <tr className={a.position === 1 ? 'bg-gold-soft/60' : flag ? 'bg-green-soft/40' : ''}>
                   <td className="td"><PosBadge pos={a.position} /></td>
                   <td className="td"><span className="num-badge">{a.num}</span></td>
                   <td className="td">
                     {p ? (
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 flex-wrap">
                         <Casaque url={p.casaque} alt={`Casaque ${p.nom}`} size="h-5 w-5" />
+                        <FollowStar nom={p.nom} />
                         <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: ctx })} />
+                        {flag && (
+                          <span className="chip bg-green text-white text-[10px]" title={`À suivre : ${unlucky.reasons.join(' · ')} (commentaire d'après-course PMU)`}>
+                            🍀 À suivre
+                          </span>
+                        )}
                       </span>
                     ) : '—'}
                   </td>
@@ -861,10 +959,10 @@ function Resultats({ arrivee, parts, openHorse, ctx, report }) {
                   <td className="td font-semibold gold-text">{p?.cote != null ? fmtCote(p.cote) : '—'}</td>
                 </tr>
                 {p?.commentaire && (
-                  <tr className={a.position === 1 ? 'bg-gold-soft/60' : ''}>
+                  <tr className={a.position === 1 ? 'bg-gold-soft/60' : flag ? 'bg-green-soft/40' : ''}>
                     <td className="td"></td>
                     <td className="td" colSpan={4}>
-                      <p className="text-xs text-muted italic leading-relaxed pb-1">{p.commentaire}</p>
+                      <p className={`text-xs leading-relaxed pb-1 ${flag ? 'text-green-deep' : 'text-muted italic'}`}>{p.commentaire}</p>
                     </td>
                   </tr>
                 )}

@@ -1,0 +1,205 @@
+import { describe, it, expect } from 'vitest'
+import { computeDecharges, handicapWeightRanks } from '../src/services/pmu.js'
+import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed } from '../src/services/stats.js'
+
+describe('computeDecharges (déduction par offset poids/valeur)', () => {
+  it('déduit la décharge depuis l’offset de référence de la course', () => {
+    const parts = [
+      { num: 1, poids: 60, valeur: 30 },   // offset 30 = référence -> pas de décharge
+      { num: 2, poids: 58, valeur: 30 },   // offset 28 -> décharge 2
+      { num: 3, poids: 59.5, valeur: 30 }, // offset 29.5 -> décharge 0.5
+      { num: 4, poids: 55, valeur: 25 },   // offset 30 -> pas de décharge
+    ]
+    const d = computeDecharges(parts)
+    expect(d.get(2)).toBe(2)
+    expect(d.get(3)).toBe(0.5)
+    expect(d.has(1)).toBe(false)
+    expect(d.has(4)).toBe(false)
+  })
+
+  it('renvoie une map vide hors handicap (pas de valeur) ou trop peu de partants', () => {
+    expect(computeDecharges([{ num: 1, poids: 60 }, { num: 2, poids: 58 }]).size).toBe(0)
+    expect(computeDecharges([{ num: 1, poids: 60, valeur: 30 }, { num: 2, poids: 58, valeur: 30 }]).size).toBe(0)
+  })
+
+  it('ignore les non-partants', () => {
+    const parts = [
+      { num: 1, poids: 60, valeur: 30 },
+      { num: 2, poids: 58, valeur: 30 },
+      { num: 4, poids: 60, valeur: 30 },
+      { num: 3, poids: 50, valeur: 30, nonPartant: true }, // offset aberrant ignoré
+    ]
+    const d = computeDecharges(parts)
+    expect(d.get(2)).toBe(2)
+    expect(d.has(3)).toBe(false)
+  })
+})
+
+// Historique : 4 sorties placées sur 2100 m / Bon / Deauville, 4 hors du coup sur
+// 1400 m / Très souple / Vincennes. Taux de places global = 50 %.
+const HIST = [
+  { iso: '2026-01-01', position: 1, distance: 2100, terrain: 'Bon', hippodrome: 'Deauville' },
+  { iso: '2026-01-08', position: 2, distance: 2100, terrain: 'Bon', hippodrome: 'Deauville' },
+  { iso: '2026-01-15', position: 3, distance: 2100, terrain: 'Bon', hippodrome: 'Deauville' },
+  { iso: '2026-01-22', position: 2, distance: 2100, terrain: 'Bon', hippodrome: 'Deauville' },
+  { iso: '2026-02-01', position: 8, distance: 1400, terrain: 'Très souple', hippodrome: 'Vincennes' },
+  { iso: '2026-02-08', position: 9, distance: 1400, terrain: 'Très souple', hippodrome: 'Vincennes' },
+  { iso: '2026-02-15', position: 7, distance: 1400, terrain: 'Très souple', hippodrome: 'Vincennes' },
+  { iso: '2026-02-22', position: 6, distance: 1400, terrain: 'Très souple', hippodrome: 'Vincennes' },
+]
+
+describe('conditionVerdicts', () => {
+  it('marque la meilleure distance comme idéale', () => {
+    const r = conditionVerdicts(HIST, { distance: 2100 })
+    expect(r.verdicts[0].status).toBe('ideal')
+  })
+  it('marque une distance/terrain où il échoue comme défavorable', () => {
+    const r = conditionVerdicts(HIST, { distance: 1400, terrain: 'Lourd' })
+    expect(r.verdicts.find((v) => v.dim === 'distance').status).toBe('bad')
+    expect(r.verdicts.find((v) => v.dim === 'terrain').status).toBe('bad')
+  })
+  it('signale une condition jamais courue comme inconnue', () => {
+    const r = conditionVerdicts(HIST, { distance: 3500 })
+    expect(r.verdicts[0].status).toBe('unknown')
+  })
+  it('renvoie null avec trop peu d’historique', () => {
+    expect(conditionVerdicts(HIST.slice(0, 2), { distance: 2100 })).toBeNull()
+  })
+})
+
+describe('preferredConditions', () => {
+  it('renvoie la modalité au meilleur taux de podium', () => {
+    const pref = preferredConditions(horseStats(HIST))
+    expect(pref.distance.label).toBe('2000-2400 m')
+    expect(pref.hippodrome.label).toBe('Deauville')
+  })
+})
+
+describe('handicapWeightRanks (percentile de poids dans le handicap)', () => {
+  it('classe du bas (0) au haut (1) du handicap', () => {
+    const parts = [
+      { num: 1, valeur: 40 }, // top poids
+      { num: 2, valeur: 35 },
+      { num: 3, valeur: 30 },
+      { num: 4, valeur: 25 }, // bas du handicap
+    ]
+    const r = handicapWeightRanks(parts)
+    expect(r.get(4)).toBe(0)
+    expect(r.get(1)).toBe(1)
+    expect(r.get(2)).toBeCloseTo(2 / 3, 5) // valeur 35 = 3e plus haute
+    expect(r.get(3)).toBeCloseTo(1 / 3, 5)
+  })
+  it('vide hors handicap ou trop peu de partants notés', () => {
+    expect(handicapWeightRanks([{ num: 1, valeur: 40 }, { num: 2, valeur: 30 }]).size).toBe(0)
+  })
+})
+
+describe('engagementHandicap (bien engagé / surchargé)', () => {
+  it('« bien engagé » : en forme mais bas du handicap', () => {
+    expect(engagementHandicap(0.8, 0.1).status).toBe('bien')
+  })
+  it('« surchargé » : top poids mais en méforme', () => {
+    expect(engagementHandicap(0.2, 0.9).status).toBe('sur')
+  })
+  it('neutre quand forme et poids concordent', () => {
+    expect(engagementHandicap(0.7, 0.8).status).toBeNull()
+    expect(engagementHandicap(0.3, 0.2).status).toBeNull()
+  })
+  it('null sans donnée', () => {
+    expect(engagementHandicap(null, 0.5)).toBeNull()
+    expect(engagementHandicap(0.5, null)).toBeNull()
+  })
+})
+
+describe('terrainOutlook (évolution du terrain via météo)', () => {
+  const pluie = { cielCourt: 'Pluie', cielLong: 'Pluie modérée' }
+  const soleil = { cielCourt: 'Ensoleillé', cielLong: 'Ciel dégagé' }
+  it('dégrade le terrain d’un cran sous la pluie', () => {
+    const o = terrainOutlook(pluie, 'Bon')
+    expect(o.dir).toBe('worse')
+    expect(o.to.key).toBe('souple')
+    const o2 = terrainOutlook(pluie, 'Souple')
+    expect(o2.to.key).toBe('lourd')
+  })
+  it('assèche le terrain par temps sec', () => {
+    const o = terrainOutlook(soleil, 'Souple')
+    expect(o.dir).toBe('better')
+    expect(o.to.key).toBe('bon')
+  })
+  it('ne prédit rien aux extrémités, sur PSF, ou sans signal météo', () => {
+    expect(terrainOutlook(pluie, 'Lourd')).toBeNull()       // déjà au plus lourd
+    expect(terrainOutlook(soleil, 'Bon')).toBeNull()        // déjà au plus sec
+    expect(terrainOutlook(pluie, 'PSF')).toBeNull()         // piste synthétique
+    expect(terrainOutlook({ cielCourt: 'Couvert' }, 'Bon')).toBeNull()
+  })
+})
+
+describe('unluckyRun (commentaires d’après-course)', () => {
+  it('repère un cheval gêné/malchanceux', () => {
+    const r = unluckyRun("Gênée aux 200 mètres, n'a pu se dégager.")
+    expect(r.follow).toBe(true)
+    expect(r.trouble).toBe(true)
+  })
+  it('repère « resté bloqué … avant de bien accélérer, échouant de peu » (NICK BOUTIQUE)', () => {
+    const r = unluckyRun("Patient sur le quatrième rideau de la corde, est resté bloqué avec des ressources derrière l'animateur MY EDEN JAMES jusqu'à 150 mètres du but, avant de bien accélérer, échouant de peu pour un meilleur classement.")
+    expect(r.follow).toBe(true)
+    expect(r.trouble).toBe(true)
+    expect(r.ranOn).toBe(true)
+  })
+  it('repère un cheval qui a bien fini', () => {
+    const r = unluckyRun('A bien terminé, perdu sur le fil.')
+    expect(r.follow).toBe(true)
+    expect(r.ranOn).toBe(true)
+  })
+  it('la malchance prime sur un verdict négatif', () => {
+    const r = unluckyRun("Enfermée puis n'a jamais été dans le coup.")
+    expect(r.follow).toBe(true)
+  })
+  it('ne suit pas un cheval simplement décevant', () => {
+    expect(unluckyRun("N'a jamais été dans le coup, décevant.")).toBeNull()
+    expect(unluckyRun('A pris la 5e place sans démériter vraiment.')?.follow).not.toBe(true)
+  })
+  it('renvoie null sans commentaire', () => {
+    expect(unluckyRun('')).toBeNull()
+    expect(unluckyRun(null)).toBeNull()
+  })
+})
+
+describe('réduction kilométrique & vitesse', () => {
+  it('normalise les unités PMU (ms direct / centièmes historique) en s/km', () => {
+    expect(reductionKmSeconds(75800)).toBeCloseTo(75.8, 5) // direct (ms)
+    expect(reductionKmSeconds(7580)).toBeCloseTo(75.8, 5)  // historique (centièmes)
+    expect(reductionKmSeconds(0)).toBeNull()
+  })
+  it('formate la réduction en chrono', () => {
+    expect(fmtReductionKm(75.8)).toBe('1\'15"8')
+  })
+  it('indice trot : plus rapide = plus haut', () => {
+    expect(trotSpeedIndex(68)).toBe(100)
+    expect(trotSpeedIndex(78)).toBeLessThan(trotSpeedIndex(72))
+  })
+  it('raceSpeed calcule la vitesse moyenne', () => {
+    // 2000 m en 120 s = 16.67 m/s = 60 km/h
+    const s = raceSpeed(120000, 2000)
+    expect(s.mps).toBeCloseTo(16.667, 2)
+    expect(s.kmh).toBeCloseTo(60, 1)
+    expect(raceSpeed(0, 2000)).toBeNull()
+  })
+})
+
+describe('classMove (montée/descente de catégorie via allocation)', () => {
+  const h = Array.from({ length: 5 }, () => ({ position: 4, allocation: 10000 }))
+  it('détecte une montée', () => {
+    expect(classMove(h, 20000).dir).toBe('up')
+  })
+  it('détecte une descente', () => {
+    expect(classMove(h, 5000).dir).toBe('down')
+  })
+  it('reste stable pour une allocation proche', () => {
+    expect(classMove(h, 11000).dir).toBe('stable')
+  })
+  it('renvoie null sans allocation exploitable', () => {
+    expect(classMove(h, 0)).toBeNull()
+    expect(classMove([{ position: 1 }], 10000)).toBeNull()
+  })
+})

@@ -4,6 +4,7 @@
 // le tout dans une zone scrollable.
 import { Fragment, useEffect, useState } from 'react'
 import { getFullPastRace } from '../services/pmu.js'
+import { unluckyRun } from '../services/stats.js'
 import { useApp } from './AppContext.jsx'
 import { HorseName, PosBadge, Casaque, Badge, PersonName } from './ui.jsx'
 
@@ -104,6 +105,8 @@ export default function PastRaceField({ race, highlight }) {
             {field.map((f, i) => {
               const isHl = (f.nom || '').toUpperCase().trim() === hl || f.itsHim
               const rowCls = isHl ? 'bg-gold-soft/80' : f.nonPartant ? 'opacity-40' : ''
+              const unlucky = f.commentaire ? unluckyRun(f.commentaire) : null
+              const flag = unlucky?.follow && f.place !== 1
               return (
                 <Fragment key={`${f.num ?? f.nom ?? i}`}>
                   <tr className={rowCls}>
@@ -111,7 +114,14 @@ export default function PastRaceField({ race, highlight }) {
                     <td className="td"><Casaque url={f.casaque} alt={`Casaque ${f.nom}`} size="h-5 w-5" /></td>
                     <td className="td"><span className="num-badge">{f.num ?? '—'}</span></td>
                     <td className="td hidden sm:table-cell text-sm text-muted">{f.corde ?? '—'}</td>
-                    <td className="td"><HorseName nom={f.nom} onClick={() => openHorse(f.nom)} /></td>
+                    <td className="td">
+                      <span className="inline-flex items-center gap-1.5 flex-wrap">
+                        <HorseName nom={f.nom} onClick={() => openHorse(f.nom)} />
+                        {flag && (
+                          <span className="chip bg-green text-white text-[10px]" title={`À suivre : ${unlucky.reasons.join(' · ')} (commentaire d'après-course)`}>🍀</span>
+                        )}
+                      </span>
+                    </td>
                     <td className="td hidden sm:table-cell text-sm"><PersonName nom={f.jockey} kind="jockey" /></td>
                     <td className="td hidden md:table-cell text-sm">{f.poids != null ? f.poids + ' kg' : '—'}</td>
                     <td className="td text-xs text-muted">{f.ecart}</td>
@@ -120,7 +130,7 @@ export default function PastRaceField({ race, highlight }) {
                     <tr className={rowCls}>
                       <td className="td"></td>
                       <td className="td" colSpan={7}>
-                        <p className="text-xs text-muted italic leading-relaxed pb-1">{f.commentaire}</p>
+                        <p className={`text-xs leading-relaxed pb-1 ${flag ? 'text-green-deep' : 'text-muted italic'}`}>{f.commentaire}</p>
                       </td>
                     </tr>
                   )}

@@ -170,6 +170,8 @@ export function normParticipant(p) {
     entraineur: p.entraineur || '—',
     proprietaire: p.proprietaire || '—',
     poids: p.handicapPoids != null ? p.handicapPoids / 10 : (p.poidsConditionMonte != null ? p.poidsConditionMonte / 10 : null),
+    // Valeur handicap (rating PMU) — présente en handicap, absente en course à conditions.
+    valeur: p.handicapValeur ?? null,
     corde: p.placeCorde ?? p.corde ?? null,
     cote: direct ?? ref,
     coteRef: ref,
@@ -234,6 +236,42 @@ export function equipementChips(p) {
   if (ferr) out.push({ label: ferr, title: 'Ferrure déclarée', strong: /^Déferré/.test(ferr) })
   if (p.driverChange) out.push({ label: 'Chgt jockey', title: 'Changement de jockey/driver de dernière minute', strong: true })
   return out
+}
+
+// Décharge (réduction de poids accordée à l'apprenti/au jockey) DÉDUITE par course.
+// PMU ne publie pas la décharge en tant que telle : en handicap, poids = valeur +
+// offset constant pour toute la course. Les partants sans décharge portent donc le
+// même offset, qui est aussi le plus élevé (une décharge ne fait que baisser le poids).
+// décharge d'un cheval = offset de référence − son offset propre (arrondi au demi-kg).
+// Renvoie une Map num -> décharge (kg) pour les seuls partants concernés (1..5 kg).
+export function computeDecharges(parts) {
+  const map = new Map()
+  const elig = (parts || []).filter((p) => !p.nonPartant && p.valeur != null && p.poids != null)
+  if (elig.length < 3) return map
+  const ref = Math.max(...elig.map((p) => p.poids - p.valeur))
+  for (const p of elig) {
+    const d = Math.round((ref - (p.poids - p.valeur)) * 2) / 2
+    if (d > 0 && d <= 5) map.set(p.num, d)
+  }
+  return map
+}
+
+// Place de chaque partant dans la hiérarchie des poids du handicap, en percentile
+// [0..1] basé sur la VALEUR handicap (rating, insensible aux décharges) : 0 = bas du
+// handicap (porte le moins), 1 = top poids. Ex-aequo = rang moyen. Map num -> pct.
+// Vide hors handicap ou < 4 partants notés. Sert à juger « bien/mal engagé ».
+export function handicapWeightRanks(parts) {
+  const map = new Map()
+  const elig = (parts || []).filter((p) => !p.nonPartant && p.valeur != null)
+  if (elig.length < 4) return map
+  const vals = elig.map((p) => p.valeur)
+  for (const p of elig) {
+    const below = vals.filter((v) => v < p.valeur).length
+    const atOrBelow = vals.filter((v) => v <= p.valeur).length
+    const rank = (below + atOrBelow - 1) / 2 // rang 0-based moyen des ex-aequo
+    map.set(p.num, rank / (elig.length - 1))
+  }
+  return map
 }
 
 // Ordre d'arrivée PMU ([[1],[5],...] ou [{numPmu}…]) -> [{position, num}].
@@ -327,6 +365,9 @@ export function extractHorseHistory(perfData, nom) {
       nbPartants: c.nbParticipants || (c.participants || []).length || null,
       position: place,
       corde: me?.corde ?? null,
+      // Réduction kilométrique (trot/monté) — vitesse normalisée par km, par cheval.
+      // Valeur brute PMU (normalisée en s/km à l'affichage). Absente au galop.
+      reductionKm: me?.reductionKilometrique ?? null,
       jockey: me?.nomJockey || '—',
       ecart: place === 1 ? 'Vainqueur' : parseEcart(me?.distanceAvecPrecedent?.knownValue),
       nomPrix: c.nomPrix || '',
