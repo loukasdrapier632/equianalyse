@@ -11,17 +11,14 @@ import { hhmm, raceStatus, pmuToIso } from '../utils/dates.js'
 import { metres, cote as fmtCote, euros } from '../utils/format.js'
 import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
-import { confidenceScore, scoreBadge } from '../services/score.js'
 import { layoffInfo, courseProfile, formScore, terrainAffinity, isAffinityStrong, classMove, engagementHandicap, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
 import { bzhCourse, equidiaNotes, trackingReport } from '../services/external.js'
-import { eloRank } from '../services/score.js'
 import { useApp } from './AppContext.jsx'
 import { Spinner, ErrorBanner, HorseName, FollowStar, PosBadge, StatusChip, Casaque, PersonName, Section, Badge } from './ui.jsx'
 import { OddsSparkline } from './charts.jsx'
 import RaceRating from './RaceRating.jsx'
 import { CourseCordesInner } from './CordesPanel.jsx'
-import TurfostatsPanel from './TurfostatsPanel.jsx'
 
 // Formate une proportion 0..1 en pourcentage lisible (ex. 0.78 -> « 78 % »).
 const pct01 = (x) => `${Math.round((x || 0) * 100)} %`
@@ -34,7 +31,6 @@ export default function CourseView({ course }) {
   const [arrivee, setArrivee] = useState(null)
   const [perfs, setPerfs] = useState(null)
   const [error, setError] = useState(null)
-  const [showScore, setShowScore] = useState(false)
   const [expanded, setExpanded] = useState(null)
   const [bzh, setBzh] = useState(null)
   const [meteo, setMeteo] = useState(null)
@@ -173,13 +169,6 @@ export default function CourseView({ course }) {
 
         {parts && <RaceSignals parts={parts} ctx={{ pmuDate, R, C }} status={status} />}
 
-        {parts && (
-          <CourseSynthesis
-            parts={parts} perfs={perfs} bzh={bzh}
-            ctx={{ pmuDate, R, C }} allCotes={allCotes} course={course}
-          />
-        )}
-
         {eq?.presentation && (
           <div className="px-4 pt-2">
             <details className="rounded-lg bg-green-soft/40 border border-green/20 p-3">
@@ -189,18 +178,12 @@ export default function CourseView({ course }) {
           </div>
         )}
 
-        {parts && <div className="px-4 pb-1"><TurfostatsPanel course={course} /></div>}
-
         {arrivee && parts && <Resultats arrivee={arrivee} parts={parts} openHorse={openHorse} ctx={{ pmuDate, R, C }} report={report} />}
 
         {parts && (
           <div className="overflow-x-auto">
             <div className="flex items-center justify-between px-4 pt-3">
               <h3 className="heading text-sm text-green-deep">{arrivee ? 'Partants' : `${parts.filter((p) => !p.nonPartant).length} partants`}</h3>
-              <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer">
-                <input type="checkbox" checked={showScore} onChange={(e) => setShowScore(e.target.checked)} />
-                Score EquiAnalyse
-              </label>
             </div>
             <table className="w-full mt-2">
               <thead>
@@ -213,8 +196,6 @@ export default function CourseView({ course }) {
                   {hasValeur && <th className="th hidden md:table-cell" title="Valeur handicap (rating PMU)">Valeur</th>}
                   <th className="th hidden sm:table-cell">Corde</th>
                   <th className="th">Cote</th>
-                  {bzh && <th className="th">ELO</th>}
-                  {showScore && <th className="th">Score</th>}
                   <th className="th hidden lg:table-cell">Musique</th>
                   <th className="th w-8"></th>
                 </tr>
@@ -223,7 +204,7 @@ export default function CourseView({ course }) {
                 {parts.map((p) => (
                   <PartantRow
                     key={p.num} p={p} ctx={{ pmuDate, R, C }} allCotes={allCotes}
-                    showScore={showScore} perfs={perfs} bzh={bzh}
+                    perfs={perfs} bzh={bzh}
                     cond={{ hippodrome: course.hippodrome, distance: course.distance, terrain: terrain?.intitule || terrain?.typePiste || null, allocation }}
                     hasValeur={hasValeur} decharge={decharges.get(p.num)} weightPct={weightRanks.get(p.num)}
                     outlook={outlook}
@@ -278,7 +259,7 @@ export default function CourseView({ course }) {
   )
 }
 
-function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, hasValeur, decharge, weightPct, outlook, eqNote, expanded, onExpand, openHorse }) {
+function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, weightPct, outlook, eqNote, expanded, onExpand, openHorse }) {
   const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
   const history = useMemo(() => (perfs ? extractHorseHistory(perfs, p.nom) : null), [perfs, p.nom])
   const layoff = useMemo(() => (history ? layoffInfo(history, pmuToIso(ctx.pmuDate)) : null), [history, ctx.pmuDate])
@@ -303,14 +284,10 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, hasValeur, 
   const equip = useMemo(() => equipementChips(p), [p])
   // Contexte enrichi pour la fiche cheval : conditions du jour (verdicts) + allocation (catégorie).
   const horseCtx = { ...ctx, hippodrome: cond?.hippodrome, distance: cond?.distance, terrain: cond?.terrain, allocation: cond?.allocation }
-  const bzhHorse = bzh?.horses?.find((h) => h.num === p.num)
-  const eloNorm = bzhHorse ? eloRank(bzhHorse.eloCheval, bzh.horses.map((h) => h.eloCheval)) : null
-  // Écurie en forme : taux de victoire récent de l'entraîneur (stats turf.bzh déjà chargées).
-  const ts = bzhHorse?.trainerStats
+  // Écurie en forme : taux de victoire récent de l'entraîneur (stat turf.bzh, factuelle).
+  const ts = bzh?.horses?.find((h) => h.num === p.num)?.trainerStats
   const ecurieForme = ts?.tauxVictoire != null && ts.tauxVictoire >= 25 && (ts.courses || 0) >= 10 ? ts : null
-  const score = showScore ? confidenceScore(p, { history, allCotes, elo: eloNorm }) : null
-  const badge = scoreBadge(score)
-  const nCols = 9 + (hasValeur ? 1 : 0) + (bzh ? 1 : 0) + (showScore ? 1 : 0)
+  const nCols = 9 + (hasValeur ? 1 : 0)
   return (
     <>
       <tr className={`${p.nonPartant ? 'opacity-40 line-through' : ''} hover:bg-green-soft/40`}>
@@ -448,30 +425,6 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, hasValeur, 
             )}
           </div>
         </td>
-        {bzh && (
-          <td className="td">
-            {bzhHorse?.eloCheval != null ? (
-              <span className={`chip font-mono ${eloNorm >= 0.66 ? 'bg-green-soft text-green' : eloNorm >= 0.33 ? 'bg-gold-soft text-gold-deep' : 'bg-rose-50 text-rose-700'}`} title={`ELO turf.bzh${bzhHorse.noteIA ? ' · Note IA ' + bzhHorse.noteIA : ''}`}>
-                {Math.round(bzhHorse.eloCheval)}
-              </span>
-            ) : '—'}
-          </td>
-        )}
-        {showScore && (
-          <td className="td">
-            {score != null && badge ? (
-              <div className="min-w-20">
-                <div className="h-1.5 rounded bg-page overflow-hidden">
-                  <div
-                    className={`h-full ${score >= 60 ? 'bg-green-bright' : score >= 35 ? 'bg-gold' : 'bg-rose-400'}`}
-                    style={{ width: `${score}%` }}
-                  />
-                </div>
-                <span className={`chip mt-1 text-[10px] ${badge.cls}`}>{badge.label} {score}</span>
-              </div>
-            ) : '—'}
-          </td>
-        )}
         <td className="td hidden lg:table-cell text-xs text-muted font-mono">{p.musique}</td>
         <td className="td">
           <button onClick={onExpand} className="text-muted hover:text-green" title="5 dernières courses">
@@ -857,70 +810,6 @@ function CourseProfileBlock({ profile, cond }) {
       <div className="space-y-0.5">
         <ProfTally label={`À ${cond.hippodrome}`} s={profile.hippodrome} />
         <ProfTally label={`Sur ${profile.bucket || 'cette distance'}`} s={profile.distance} />
-      </div>
-    </div>
-  )
-}
-
-// --- Synthèse EquiAnalyse : Top 3-4 raisonné (réutilise score + signaux) ------
-function CourseSynthesis({ parts, perfs, bzh, ctx, allCotes, course }) {
-  const { openHorse } = useApp()
-  const picks = useMemo(() => {
-    const runners = parts.filter((p) => !p.nonPartant)
-    if (runners.length < 3) return null
-    const elos = bzh ? bzh.horses.map((h) => h.eloCheval) : []
-    const cotes = runners.filter((p) => p.cote != null).map((p) => p.cote)
-    const minCote = cotes.length ? Math.min(...cotes) : null
-    const scored = runners.map((p) => {
-      const history = perfs ? extractHorseHistory(perfs, p.nom) : null
-      const bzhHorse = bzh?.horses?.find((h) => h.num === p.num)
-      const eloNorm = bzhHorse ? eloRank(bzhHorse.eloCheval, elos) : null
-      const score = confidenceScore(p, { history, allCotes, elo: eloNorm })
-      const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
-      const ts = bzhHorse?.trainerStats
-      const prof = history ? courseProfile(history, { hippodrome: course.hippodrome, distance: course.distance }) : null
-      const reasons = []
-      if (p.cote != null && p.cote === minCote) reasons.push('Favori du marché')
-      if (eloNorm != null && eloNorm >= 0.8) reasons.push('Meilleur ELO')
-      if (mv?.direction === 'down') reasons.push(`Cote en baisse ▼${Math.abs(mv.delta)}`)
-      if (ts?.tauxVictoire >= 25 && (ts.courses || 0) >= 10) reasons.push(`Écurie en forme ${ts.tauxVictoire}%`)
-      const f = history ? formScore(history) : null
-      if (f != null && f >= 0.7) reasons.push('En forme')
-      if (isProfileStrong(prof)) reasons.push('Bon sur ce profil')
-      return { p, score, reasons }
-    }).filter((x) => x.score != null)
-    if (scored.length < 3) return null
-    scored.sort((a, b) => b.score - a.score)
-    const gap = scored[0].score - scored[1].score
-    return { top: scored.slice(0, 4), openness: gap >= 15 ? 'nette' : gap >= 7 ? 'assez ouverte' : 'ouverte' }
-  }, [parts, perfs, bzh, ctx, allCotes, course])
-
-  if (!picks) return null
-  return (
-    <div className="px-4 pt-3">
-      <div className="rounded-lg border border-line bg-green-soft/40 px-3 py-2.5">
-        <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
-          <span className="heading text-sm text-green-deep">🧮 Synthèse EquiAnalyse</span>
-          <span className="text-[10px] text-muted">Course {picks.openness} · score combiné cote + ELO + forme + marché</span>
-        </div>
-        <ol className="space-y-1.5">
-          {picks.top.map((x, i) => (
-            <li key={x.p.num} className="flex items-start gap-2">
-              <span className={`chip text-[11px] font-bold ${i === 0 ? 'bg-gold text-ink' : 'bg-green text-white'}`}>{i + 1}</span>
-              <span className="num-badge mt-0.5">{x.p.num}</span>
-              <div className="flex-1 min-w-0">
-                <HorseName nom={x.p.nom} onClick={() => openHorse(x.p.nom, { perfCtx: ctx })} />
-                <div className="flex flex-wrap gap-1 mt-0.5">
-                  {x.reasons.length
-                    ? x.reasons.map((r) => <span key={r} className="chip bg-surface border border-line text-[10px] text-muted">{r}</span>)
-                    : <span className="text-[10px] text-muted">cote {fmtCote(x.p.cote)}</span>}
-                </div>
-              </div>
-              <span className="text-sm font-bold text-green-deep">{x.score}</span>
-            </li>
-          ))}
-        </ol>
-        <div className="text-[10px] text-muted mt-2">Indicatif — synthèse des données réelles disponibles, pas une garantie de résultat.</div>
       </div>
     </div>
   )
