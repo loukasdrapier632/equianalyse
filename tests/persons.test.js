@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { balancedJson, nextFlightText, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace } from '../server/parsers.mjs'
+import { balancedJson, nextFlightText, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace, parseAadConfig, extractAutoPostForm, parseFgClassement } from '../server/parsers.mjs'
 import { nameCandidates, parsePmuName, pastRides, perfBreakdown, perfPivot, perfWindow } from '../src/services/persons.js'
 import { normHippo, findHippoPath, categoryForDistance } from '../src/components/CordesPanel.jsx'
 
@@ -72,6 +72,47 @@ describe('parseGenyFiche', () => {
   })
   it('refuse une page sans structure connue', () => {
     expect(() => parseGenyFiche('<html>rien</html>')).toThrow()
+  })
+})
+
+describe('France Galop — login Microsoft', () => {
+  it('parseAadConfig extrait les jetons du $Config', () => {
+    const html = `<script>//<![CDATA[\n$Config={"sFT":"AAAtok","sCtx":"ctxval","canary":"cana==","urlPost":"/tenant/login","sErrorCode":"0","sFTName":"flowToken"};\n//]]></script>`
+    expect(parseAadConfig(html)).toMatchObject({ sFT: 'AAAtok', sCtx: 'ctxval', canary: 'cana==', urlPost: '/tenant/login', sFTName: 'flowToken' })
+  })
+  it('extractAutoPostForm récupère action + champs cachés du code', () => {
+    const html = `<form name="hiddenform" action="https://www.france-galop.com/fr/openid-connect/sso" method="POST">
+      <input type="hidden" name="code" value="C0DE" /><input type="hidden" name="state" value="ST" />
+      <input type="hidden" name="session_state" value="SS" /></form>`
+    expect(extractAutoPostForm(html)).toEqual({
+      action: 'https://www.france-galop.com/fr/openid-connect/sso',
+      fields: { code: 'C0DE', state: 'ST', session_state: 'SS' },
+    })
+  })
+  it('extractAutoPostForm ignore une page sans formulaire de code', () => {
+    expect(extractAutoPostForm('<form action="/x"><input name="q"></form>')).toBeNull()
+  })
+})
+
+describe('parseFgClassement', () => {
+  const page = `<html><body><table class="tablesorter">
+    <thead><tr><th>Rang</th><th>Propriétaire</th><th>Victoires</th><th>Allocation tot.</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><a href="/fr/proprietaire/ABC">WERTHEIMER &amp; FRERE</a></td><td>54</td><td>1.692.981</td></tr>
+      <tr><td>2</td><td><a href="/fr/proprietaire/DEF">AGA KHAN STUDS</a></td><td>35</td><td>1.509.889</td></tr>
+    </tbody></table></body></html>`
+  it('extrait colonnes, lignes et lien de la fiche', () => {
+    const { columns, rows } = parseFgClassement(page)
+    expect(columns).toEqual(['Rang', 'Propriétaire', 'Victoires', 'Allocation tot.'])
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toEqual({ cells: ['1', 'WERTHEIMER & FRERE', '54', '1.692.981'], href: '/fr/proprietaire/ABC' })
+  })
+  it('lève une erreur taguée AUTH si on retombe sur le login', () => {
+    expect(() => parseFgClassement('<input name="loginfmt">')).toThrow(/authentifié/)
+    try { parseFgClassement('<form><input name="loginfmt"></form>') } catch (e) { expect(e.code).toBe('AUTH') }
+  })
+  it('refuse une page sans tableau', () => {
+    expect(() => parseFgClassement('<html>rien</html>')).toThrow()
   })
 })
 

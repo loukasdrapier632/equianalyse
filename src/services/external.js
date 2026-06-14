@@ -79,6 +79,12 @@ export const mediaParisTurf = () =>
 export const mediaAttheraces = () =>
   getJson('/api/media/attheraces', 'media:attheraces', TTL.MEDIA)
 
+// France Galop — classements « Hommes & Chevaux » (propriétaires, éleveurs,
+// cravache d'or, étalons, chevaux). Authentifié côté serveur ; available:false
+// si la session FG n'est pas configurée/valide -> section masquée proprement.
+export const fgClassement = (type, annee) =>
+  getJson(`/api/fg/classement/${type}${annee ? `?annee=${annee}` : ''}`, `fgclt:${type}:${annee || 'def'}`, TTL.FG_CLASSEMENT)
+
 // Rapport de Tracking France Galop (sectionnels McLloyd, PDF) pour une course.
 // code = codeHippodrome PMU (ex. CHA) ; c = n° de course. Disponible uniquement
 // après la course et sur les hippodromes Premium équipés (sinon available=false).

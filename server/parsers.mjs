@@ -1,5 +1,6 @@
 // Parseurs purs des pages externes (Geny, Next.js flight payload…).
 // Séparés du serveur pour être testables sans démarrer Express.
+import { load as cheerioLoad } from 'cheerio'
 
 // Extrait la valeur JSON ([...] ou {...}) qui commence à `start`, en ignorant
 // le contenu des chaînes. Utilisé pour découper du JSON embarqué dans du HTML/JS.
@@ -182,4 +183,72 @@ export function parseTurfostatsCote(txt) {
 export function parseTurfostatsKeyrace(txt) {
   const m = String(txt).match(/data:\s*\[\s*([\d.]+)/)
   return m ? Number(m[1]) : null
+}
+
+// --- France Galop : login Microsoft (Entra/AAD ConvergedSignIn) --------------
+// La page de login embarque un gros objet JS `$Config = {…}` (pas du JSON
+// strict) ; on extrait au regex les seuls champs utiles au flux : jeton de flux
+// (sFT), contexte (sCtx), jeton anti-CSRF (canary) et l'URL de POST suivante.
+export function parseAadConfig(html) {
+  const val = (k) => {
+    const m = html.match(new RegExp('"' + k + '":"((?:[^"\\\\]|\\\\.)*)"'))
+    if (!m) return null
+    // Les valeurs sont des chaînes JSON échappées (urlPost contient &, \/…).
+    try { return JSON.parse('"' + m[1] + '"') } catch { return m[1] }
+  }
+  return {
+    sFT: val('sFT'),
+    sCtx: val('sCtx'),
+    canary: val('canary'),
+    apiCanary: val('apiCanary'),
+    urlPost: val('urlPost'),
+    urlGetCredentialType: val('urlGetCredentialType'),
+    sessionId: val('sessionId'),
+    correlationId: val('correlationId'),
+    sErrorCode: val('sErrorCode'),
+    sFTName: val('sFTName') || 'flowToken',
+  }
+}
+
+// Formulaire auto-soumis renvoyé par Microsoft à la fin du login
+// (<form action="…/openid-connect/sso"> avec code/state/session_state cachés).
+// Renvoie { action, fields } ou null si absent.
+export function extractAutoPostForm(html) {
+  const $ = cheerioLoad(html)
+  const form = $('form[action]').filter((_, f) => $(f).find('input[name="code"], input[name="id_token"], input[name="state"]').length).first()
+  if (!form.length) return null
+  const action = form.attr('action')
+  const fields = {}
+  form.find('input[name]').each((_, inp) => { fields[$(inp).attr('name')] = $(inp).attr('value') ?? '' })
+  return action ? { action, fields } : null
+}
+
+// --- France Galop : tableau de classement (Hommes & Chevaux) -----------------
+// Les pages /fr/hommes-chevaux/* rendent un <table.tablesorter> côté serveur
+// (une fois authentifié) : entête = colonnes, lignes = palmarès. Parser
+// générique : marche pour propriétaires / éleveurs / cravache d'or / étalons /
+// chevaux sans connaître leurs colonnes à l'avance. Lève une erreur taguée AUTH
+// si on est retombé sur la page de login (cookie expiré).
+export function parseFgClassement(html) {
+  if (/name="loginfmt"|Sign in to your account|ConvergedSignIn/.test(html)) {
+    const e = new Error('non authentifié (redirigé vers le login France Galop)')
+    e.code = 'AUTH'
+    throw e
+  }
+  const $ = cheerioLoad(html)
+  const table = ($('table.tablesorter').first().length ? $('table.tablesorter') : $('table')).first()
+  if (!table.length) throw new Error('aucun tableau de classement trouvé')
+  const columns = table.find('thead th').map((_, th) => $(th).text().replace(/\s+/g, ' ').trim()).get()
+  const rows = []
+  table.find('tbody tr').each((_, tr) => {
+    const tds = $(tr).find('td')
+    if (!tds.length) return
+    // Certaines tables (étalons, chevaux) ont une cellule technique en trop en
+    // fin de ligne, sans entête : on cale sur le nombre de colonnes.
+    const cells = tds.map((_, td) => $(td).text().replace(/\s+/g, ' ').trim()).get().slice(0, columns.length)
+    const href = $(tr).find('a[href]').first().attr('href') || null
+    rows.push({ cells, href })
+  })
+  if (!columns.length || !rows.length) throw new Error('tableau de classement vide')
+  return { columns, rows }
 }

@@ -5,6 +5,7 @@ import { render, screen } from '@testing-library/react'
 import { AppProvider } from '../src/components/AppContext.jsx'
 import { CordesExplorer } from '../src/components/CordesPanel.jsx'
 import PersonSheet from '../src/components/PersonSheet.jsx'
+import HommeChevaux from '../src/tabs/HommeChevaux.jsx'
 
 const API = {
   '/api/turfdata/hippodromes': {
@@ -36,6 +37,14 @@ const API = {
     performances: [
       { date: '2026-06-12', hippodrome: 'Saint-Cloud', cheval: 'Flying Spur', rang: 1, etat: 'PARTANT', distance: 1400, terrain: 'BON', poids: 56.5, quinte: false },
       { date: '2026-06-10', hippodrome: 'Saint-Cloud', cheval: 'Autre', rang: 5, etat: 'PARTANT', distance: 1400, terrain: 'BON', poids: 57, quinte: false },
+    ],
+  },
+  [`/api/fg/classement/proprietaires?annee=${new Date().getFullYear()}`]: {
+    available: true, source: 'france-galop.com', type: 'proprietaires', annee: String(new Date().getFullYear()),
+    columns: ['Rang', 'Propriétaire', 'Victoires', 'Allocation tot.'],
+    rows: [
+      { cells: ['1', 'WERTHEIMER & FRERE', '54', '1.692.981'], href: '/fr/proprietaire/ABC' },
+      { cells: ['2', 'AGA KHAN STUDS', '35', '1.509.889'], href: '/fr/proprietaire/DEF' },
     ],
   },
   '/api/geny/jockey/1098538/listes': {
@@ -78,6 +87,18 @@ describe('PersonSheet', () => {
     expect(await screen.findByText('Watch The King')).toBeTruthy()
     // Le bouton Statistiques est présent sur la fiche.
     expect(await screen.findByText(/Statistiques par hippodrome/)).toBeTruthy()
+  })
+})
+
+describe('HommeChevaux', () => {
+  it('affiche le palmarès France Galop de la catégorie par défaut', async () => {
+    render(<HommeChevaux />)
+    // Entête du tableau + une ligne réelle simulée.
+    expect(await screen.findByText('Propriétaire')).toBeTruthy()
+    expect(await screen.findByText('WERTHEIMER & FRERE')).toBeTruthy()
+    expect(screen.getByText('AGA KHAN STUDS')).toBeTruthy()
+    // Le titre du palmarès reprend la catégorie et l'année courante.
+    expect(screen.getByText(new RegExp(`Palmarès Propriétaires · ${new Date().getFullYear()}`))).toBeTruthy()
   })
 })
 

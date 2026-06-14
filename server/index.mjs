@@ -5,7 +5,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { load as cheerioLoad } from 'cheerio'
-import { balancedJson, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace } from './parsers.mjs'
+import { balancedJson, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace, parseAadConfig, extractAutoPostForm, parseFgClassement } from './parsers.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -613,6 +613,235 @@ app.get('/api/tracking', async (req, res) => {
     res.end(buf)
   } catch {
     res.status(502).end()
+  }
+})
+
+// --- France Galop : classements « Hommes & Chevaux » -------------------------
+// Les pages /fr/hommes-chevaux/* sont derrière le login Entra/AAD du tenant FG.
+// VOIE RETENUE : réutilisation d'un cookie de session Drupal (SSESS…) copié
+// depuis un navigateur connecté (env FG_COOKIE), à rafraîchir à l'expiration.
+// L'auto-login Microsoft (fgLogin ci-dessous) reste implémenté en repli mais
+// est inatteignable en pratique (domaine MS verrouillé, rebond silencieux) :
+// il n'est tenté que si FG_COOKIE est absent.
+const FG_BASE = 'https://www.france-galop.com'
+const FG_USER = process.env.FG_USER || ''
+const FG_PASS = process.env.FG_PASS || ''
+// Cookie de session Drupal (SSESS…) copié depuis un navigateur connecté. Voie
+// recommandée : l'auto-login Microsoft est inatteignable côté serveur (domaine
+// verrouillé). À rafraîchir quand la session expire (~quelques semaines).
+const FG_COOKIE = process.env.FG_COOKIE || ''
+const FG_CONFIGURED = !!FG_COOKIE || (!!FG_USER && !!FG_PASS)
+const FG_TYPES = ['proprietaires', 'eleveurs', 'cravache-d-or-jockeys', 'etalons', 'chevaux']
+let fgJar = null      // cookie jar (Map host -> Map name->value) de la dernière session
+let fgCookieAt = 0
+
+// Cookie jar conscient du domaine : le flux traverse francegalopext.ciamlogin.com
+// (Microsoft) puis www.france-galop.com (Drupal), qui n'ont pas les mêmes cookies.
+function jarSet(jar, resHost, setCookies) {
+  for (const sc of setCookies || []) {
+    const parts = sc.split(';')
+    const eq = parts[0].indexOf('=')
+    if (eq < 0) continue
+    const name = parts[0].slice(0, eq).trim()
+    const value = parts[0].slice(eq + 1).trim()
+    let domain = resHost
+    for (const p of parts.slice(1)) {
+      const [k, v] = p.split('=')
+      if (k.trim().toLowerCase() === 'domain' && v) domain = v.trim().replace(/^\./, '')
+    }
+    if (!jar.has(domain)) jar.set(domain, new Map())
+    if (!value || value.toLowerCase() === 'deleted') jar.get(domain).delete(name)
+    else jar.get(domain).set(name, value)
+  }
+}
+function jarHeader(jar, reqHost) {
+  const out = []
+  for (const [domain, cookies] of jar) {
+    if (reqHost === domain || reqHost.endsWith('.' + domain)) {
+      for (const [n, v] of cookies) out.push(`${n}=${v}`)
+    }
+  }
+  return out.join('; ')
+}
+
+// fetch suivant les redirections À LA MAIN pour accumuler les cookies à chaque
+// hop (Node fetch n'a pas de cookie jar). Renvoie { status, url, text }.
+async function fgFetch(startUrl, jar, { method = 'GET', body, referer, headers = {}, contentType } = {}, maxRedirect = 12) {
+  let url = startUrl, m = method, b = body, ct = contentType || (body ? 'application/x-www-form-urlencoded' : null)
+  for (let i = 0; i <= maxRedirect; i++) {
+    const host = new URL(url).host
+    const res = await throttled(host, () => fetch(url, {
+      method: m, body: b, redirect: 'manual',
+      headers: {
+        'User-Agent': UA, 'Accept-Language': 'fr-FR,fr;q=0.9',
+        Accept: 'text/html,application/xhtml+xml,*/*',
+        ...(b && ct ? { 'Content-Type': ct } : {}),
+        ...(referer && i === 0 ? { Referer: referer } : {}),
+        ...(i === 0 ? headers : {}),
+        Cookie: jarHeader(jar, host),
+      },
+      signal: AbortSignal.timeout(20000),
+    }))
+    jarSet(jar, host, res.headers.getSetCookie?.() || [])
+    const loc = res.headers.get('location')
+    if (res.status >= 300 && res.status < 400 && loc) {
+      url = new URL(loc, url).toString()
+      m = 'GET'; b = undefined; ct = null // une redirection repasse en GET sans corps
+      continue
+    }
+    return { status: res.status, url, text: await res.text(), requestId: res.headers.get('x-ms-request-id') }
+  }
+  throw new Error('trop de redirections (login FG)')
+}
+
+function fgSessionCookie(jar) {
+  for (const host of ['www.france-galop.com', 'france-galop.com']) {
+    const c = jar.get(host)
+    if (c) for (const [n] of c) if (/^SSESS/i.test(n)) return jar
+  }
+  return null
+}
+
+// Soumet les identifiants à la page de login Microsoft (ConvergedSignIn).
+// Étape OBLIGATOIRE en amont : POST GetCredentialType, qui rafraîchit le
+// flowToken — sans lui AAD rejette le POST mot de passe par un « sso_reload ».
+async function fgSubmitCredentials(jar, pageUrl, cfg) {
+  let flowToken = cfg.sFT
+  if (cfg.urlGetCredentialType) {
+    try {
+      const gct = await fgFetch(cfg.urlGetCredentialType, jar, {
+        method: 'POST',
+        contentType: 'application/json; charset=UTF-8',
+        body: JSON.stringify({
+          username: FG_USER, isOtherIdpSupported: true, checkPhones: false,
+          isRemoteNGCSupported: true, isCookieBannerShown: false, isFidoSupported: true,
+          originalRequest: cfg.sCtx, country: 'FR', forceotclogin: false,
+          isExternalFederationDisallowed: false, isRemoteConnectSupported: false,
+          federationFlags: 0, isSignup: false, flowToken: cfg.sFT,
+        }),
+        headers: {
+          Accept: 'application/json',
+          ...(cfg.apiCanary ? { canary: cfg.apiCanary } : {}),
+          ...(cfg.correlationId ? { 'client-request-id': cfg.correlationId } : {}),
+          ...(cfg.sessionId ? { hpgrequestid: cfg.sessionId } : {}),
+          hpgact: '0', hpgid: '0',
+        },
+      })
+      const j = JSON.parse(gct.text)
+      if (j.FlowToken) flowToken = j.FlowToken
+    } catch { /* best-effort : on tente quand même le POST identifiants */ }
+  }
+  const form = {
+    i13: '0', login: FG_USER, loginfmt: FG_USER, type: '11', LoginOptions: '3',
+    lrt: '', lrtPartition: '', hisRegion: '', hisScaleUnit: '', passwd: FG_PASS,
+    ps: '2', psRNGCDefaultType: '', psRNGCEntropy: '', psRNGCSLK: '',
+    canary: cfg.canary, ctx: cfg.sCtx, hpgrequestid: cfg.sessionId || '',
+    flowToken, [cfg.sFTName]: flowToken, PPSX: '', NewUser: '1', FoundMSAs: '',
+    fspost: '0', i21: '0', CookieDisclosure: '0', IsFidoSupported: '1',
+    isSignupPost: '0', i19: '15000',
+  }
+  return fgFetch(new URL(cfg.urlPost, pageUrl).toString(), jar,
+    { method: 'POST', body: new URLSearchParams(form).toString(), referer: pageUrl,
+      headers: { Origin: 'https://francegalopext.ciamlogin.com', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Upgrade-Insecure-Requests': '1' } })
+}
+
+async function fgLogin() {
+  if (!FG_USER || !FG_PASS) throw new Error('compte France Galop non configuré (FG_USER/FG_PASS)')
+  const jar = new Map()
+  // 1) Démarrer DEPUIS france-galop : la page protégée pose le cookie d'état OIDC
+  //    puis 302 vers le login Microsoft (sinon le callback rejette le state).
+  let step = await fgFetch(`${FG_BASE}/fr/hommes-chevaux/proprietaires`, jar)
+  let postedCreds = false
+  for (let i = 0; i < 8; i++) {
+    if (fgSessionCookie(jar)) break // déjà authentifié
+    const auto = extractAutoPostForm(step.text)
+    if (auto && /france-galop\.com/.test(new URL(auto.action, step.url).host)) {
+      // Formulaire final : renvoyer le code à france-galop -> pose le cookie SSESS.
+      step = await fgFetch(new URL(auto.action, step.url).toString(), jar,
+        { method: 'POST', body: new URLSearchParams(auto.fields).toString(), referer: step.url })
+      continue
+    }
+    const cfg = parseAadConfig(step.text)
+    // Page intermédiaire de convergence SSO (« Redirection », sso_reload) : pas
+    // de jeton de flux, juste une URL à recharger. /authorize accepte GET ; les
+    // autres (ex. /login&sso_reload après auth) n'acceptent que POST (sinon
+    // AADSTS900561). On POST alors la continuation (cookies d'auth déjà en jar).
+    if (!cfg.sFT && cfg.urlPost) {
+      const iurl = new URL(cfg.urlPost, step.url)
+      if (/\/authorize$/i.test(iurl.pathname)) {
+        step = await fgFetch(iurl.toString(), jar, { referer: step.url })
+      } else {
+        const f = { LoginOptions: '1' }
+        if (cfg.sCtx) f.ctx = cfg.sCtx
+        if (cfg.canary) f.canary = cfg.canary
+        step = await fgFetch(iurl.toString(), jar, { method: 'POST', body: new URLSearchParams(f).toString(), referer: step.url })
+      }
+      continue
+    }
+    if (!cfg.sFT || !cfg.urlPost) throw new Error('étape login FG non reconnue (structure Microsoft changée ?)')
+    // On pilote selon le chemin du POST (le champ loginfmt n'apparaît pas dans le
+    // HTML brut, rendu par JS). /login = identifiants, /kmsi = « rester connecté ».
+    const postUrl = new URL(cfg.urlPost, step.url)
+    const postPath = postUrl.pathname.toLowerCase()
+    if (!postedCreds && postPath.endsWith('/login')) {
+      step = await fgSubmitCredentials(jar, step.url, cfg)
+      postedCreds = true
+      continue
+    }
+    if (postedCreds && postPath.endsWith('/login')) {
+      // Revenu sur /login après envoi des identifiants -> rejet (code Microsoft).
+      throw new Error(`login FG refusé (identifiants invalides ? code ${cfg.sErrorCode || '?'})`)
+    }
+    // Écran « Rester connecté ? » (KMSI) ou continuation.
+    const form = { LoginOptions: '1', [cfg.sFTName]: cfg.sFT, flowToken: cfg.sFT, ctx: cfg.sCtx, canary: cfg.canary }
+    step = await fgFetch(postUrl.toString(), jar, { method: 'POST', body: new URLSearchParams(form).toString(), referer: step.url })
+  }
+  if (!fgSessionCookie(jar)) throw new Error('login FG : cookie de session non obtenu (identifiants ? 2FA ?)')
+  fgJar = jar
+  fgCookieAt = Date.now()
+  return jar
+}
+
+// GET authentifié d'une page FG. Voie cookie (recommandée) : on réutilise le
+// cookie de session fourni. Voie login auto : best-effort (peu fiable).
+async function fgGetPage(pathQs) {
+  if (FG_COOKIE) {
+    const r = await fetch(`${FG_BASE}${pathQs}`, {
+      headers: { 'User-Agent': UA, 'Accept-Language': 'fr-FR,fr;q=0.9', Cookie: FG_COOKIE },
+      redirect: 'manual', signal: AbortSignal.timeout(20000),
+    })
+    if (r.status >= 300 && r.status < 400) {
+      const e = new Error('cookie France Galop expiré — reconnecte-toi et recopie FG_COOKIE'); e.code = 'AUTH'; throw e
+    }
+    return await r.text()
+  }
+  if (!fgJar || Date.now() - fgCookieAt > 30 * 60e3) await fgLogin()
+  const once = () => fgFetch(`${FG_BASE}${pathQs}`, fgJar)
+  let r = await once()
+  if (/name="loginfmt"|ConvergedSignIn/.test(r.text) || !/<table/i.test(r.text)) {
+    await fgLogin() // session perdue -> on relogue une fois
+    r = await once()
+  }
+  return r.text
+}
+
+// /api/fg/classement/:type?annee=2026 — palmarès Hommes & Chevaux.
+app.get('/api/fg/classement/:type', async (req, res) => {
+  const { type } = req.params
+  if (!FG_TYPES.includes(type)) return res.status(400).json({ error: 'type invalide' })
+  if (!FG_CONFIGURED) return unavailable(res, 'france-galop.com', new Error('France Galop non configuré (FG_COOKIE)'))
+  const annee = /^\d{4}$/.test(req.query.annee || '') ? req.query.annee : ''
+  const cacheKey = `fg-clt:${type}:${annee || 'def'}`
+  const hit = cacheGet(cacheKey)
+  if (hit) return res.json(hit)
+  try {
+    const html = await fgGetPage(`/fr/hommes-chevaux/${type}${annee ? `?annee=${annee}` : ''}`)
+    const { columns, rows } = parseFgClassement(html)
+    const out = { available: true, source: 'france-galop.com', fetchedAt: new Date().toISOString(), type, annee: annee || null, columns, rows }
+    cacheSet(cacheKey, out, 6 * 3600e3) // les classements bougent au plus une fois/jour
+    res.json(out)
+  } catch (e) {
+    unavailable(res, 'france-galop.com', e)
   }
 })
 

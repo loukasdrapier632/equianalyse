@@ -9,6 +9,7 @@ export const TTL = {
   TURFDATA: 12 * 3600e3,  // cordes : mises à jour rares
   GENY: 3600e3,           // fiches personnes : stats du jour
   MEDIA: 30 * 60e3,       // actualités/pronostics presse : 30 min
+  FG_CLASSEMENT: 6 * 3600e3, // classements France Galop : bougent au plus 1×/jour
 }
 
 const PREFIX = 'ea2:'

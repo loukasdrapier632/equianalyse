@@ -6,6 +6,7 @@ import { getTheme, setTheme } from '../services/theme.js'
 const TABS = [
   ['aujourdhui', "Aujourd'hui"],
   ['recherche', 'Recherche'],
+  ['hommeschevaux', 'Homme/Chevaux'],
   ['baisses', 'Baisses'],
   ['media', 'Média'],
   ['journal', 'Journal'],
