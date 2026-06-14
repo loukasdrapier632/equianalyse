@@ -91,3 +91,30 @@ as $$
 $$;
 
 grant execute on function season_stats(int) to anon;
+
+-- Combos Jockey × Entraîneur les plus victorieux sur tout l'index : « quand X drive
+-- pour Y : N courses, V victoires, % ». min_runs = seuil mini de courses ensemble.
+create or replace function jockey_trainer_combos(min_runs int default 20)
+returns jsonb
+language sql
+stable
+as $$
+  select coalesce(jsonb_agg(
+           jsonb_build_object('jockey', jockey, 'entraineur', entraineur, 'runs', runs, 'wins', wins, 'podiums', podiums)
+           order by wins desc, podiums desc
+         ), '[]'::jsonb)
+  from (
+    select jockey, entraineur,
+           count(*)                          as runs,
+           count(*) filter (where rang = 1)  as wins,
+           count(*) filter (where rang <= 3) as podiums
+    from pmu_perf
+    where coalesce(jockey, '') <> '' and coalesce(entraineur, '') <> ''
+    group by jockey, entraineur
+    having count(*) >= min_runs and count(*) filter (where rang = 1) >= 1
+    order by wins desc, podiums desc
+    limit 30
+  ) t;
+$$;
+
+grant execute on function jockey_trainer_combos(int) to anon;

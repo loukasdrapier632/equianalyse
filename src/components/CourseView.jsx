@@ -309,6 +309,14 @@ function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, w
                 🌱 Rentrée {layoff.days} j
               </span>
             )}
+            {layoff && !layoff.isReappearance && layoff.days != null && (
+              <span
+                className="chip bg-page text-muted border border-line text-[10px]"
+                title={`Dernière course le ${layoff.lastDate} — ${layoff.days} jours de repos`}
+              >
+                ⏱ {layoff.days} j
+              </span>
+            )}
             {equip.map((e) => (
               <span
                 key={e.label}

@@ -8,7 +8,7 @@ import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
 import { Bars } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
 import { CordesExplorer } from '../components/CordesPanel.jsx'
-import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats } from '../services/history.js'
+import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats, jockeyTrainerCombos } from '../services/history.js'
 
 export default function Data() {
   return (
@@ -18,9 +18,74 @@ export default function Data() {
         <p className="text-xs text-muted">Classements & tendances sur tout l'historique indexé PMU, et stats de piste. 100 % données réelles.</p>
       </div>
       <GlobalStats />
+      <JockeyTrainerCombos />
       <HippodromeDeepStats />
       <CordesExplorer />
     </div>
+  )
+}
+
+// --- Combos Jockey × Entraîneur (index PMU complet) ---------------------------
+// Les associations les plus victorieuses : « quand X drive pour Y ». Via la RPC
+// jockey_trainer_combos (cf. supabase_global_stats.sql).
+function JockeyTrainerCombos() {
+  const { openPerson } = useApp()
+  const [data, setData] = useState(null)
+
+  useEffect(() => {
+    jockeyTrainerCombos(20).then(setData)
+  }, [])
+
+  if (!historyConfigured()) return null
+
+  const setupNeeded = data && !data.available && data.needsSetup
+  const rows = data?.available ? data.rows : null
+  const maxWins = rows?.length ? Math.max(...rows.map((r) => r.wins), 1) : 1
+
+  return (
+    <Section title="🤝 Combos Jockey × Entraîneur" right={rows && <Badge className="bg-page text-muted">≥ 20 courses ensemble</Badge>}>
+      {setupNeeded ? (
+        <EmptyState icon="🛠️" title="Index à préparer" hint="Exécute supabase_global_stats.sql dans Supabase (SQL Editor) pour activer les combos." />
+      ) : !data ? (
+        <Spinner label="Recherche des associations gagnantes…" />
+      ) : !rows?.length ? (
+        <EmptyState icon="📡" title="Pas assez de données" hint="L'index doit contenir des paires jockey/entraîneur récurrentes." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <th className="th">Jockey</th><th className="th">Entraîneur</th>
+                <th className="th">V.</th><th className="th hidden sm:table-cell">Crs</th><th className="th">%</th><th className="th hidden sm:table-cell">Pod.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={`${r.jockey}|${r.entraineur}`} className="hover:bg-green-soft/40">
+                  <td className="td">
+                    <button className="font-semibold text-left hover:text-green hover:underline" onClick={() => openPerson('jockey', r.jockey)}>{r.jockey}</button>
+                  </td>
+                  <td className="td">
+                    <button className="text-left text-muted hover:text-green hover:underline" onClick={() => openPerson('entraineur', r.entraineur)}>{r.entraineur}</button>
+                  </td>
+                  <td className="td">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold gold-text w-6">{r.wins}</span>
+                      <div className="hidden sm:block w-12 h-1.5 rounded bg-page overflow-hidden">
+                        <div className="h-full bg-green-bright" style={{ width: `${(r.wins / maxWins) * 100}%` }} />
+                      </div>
+                    </div>
+                  </td>
+                  <td className="td hidden sm:table-cell text-sm text-muted">{r.runs}</td>
+                  <td className="td text-sm">{pct(r.runs ? r.wins / r.runs : 0)}</td>
+                  <td className="td hidden sm:table-cell text-sm text-muted">{r.podiums}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
   )
 }
 

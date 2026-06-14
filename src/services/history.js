@@ -148,6 +148,15 @@ export async function seasonStats(year = null) {
   return { available: true, stats: data }
 }
 
+// Combos Jockey × Entraîneur les plus victorieux (tout l'index). Nécessite
+// supabase_global_stats.sql.
+export async function jockeyTrainerCombos(minRuns = 20) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const { data, error } = await sb.rpc('jockey_trainer_combos', { min_runs: minRuns })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, rows: data || [] }
+}
+
 // Vue/fonction absente (SQL pas encore exécuté) → on invite à lancer le setup plutôt
 // que d'afficher une erreur brute. Codes PostgREST : PGRST202 (fonction), PGRST205
 // (table/vue) ; le code SQL 42P01 = relation inexistante.
