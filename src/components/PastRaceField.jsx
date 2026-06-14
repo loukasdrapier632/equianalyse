@@ -87,7 +87,7 @@ export default function PastRaceField({ race, highlight }) {
           {report.commentaire}
         </div>
       )}
-      <div className="max-h-72 overflow-y-auto">
+      <div className="max-h-72 overflow-auto">
         <table className="w-full">
           <thead className="sticky top-0 bg-surface z-10">
             <tr>

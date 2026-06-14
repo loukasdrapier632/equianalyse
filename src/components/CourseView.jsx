@@ -935,6 +935,7 @@ function Resultats({ arrivee, parts, openHorse, ctx, report }) {
           {report.commentaire}
         </div>
       )}
+      <div className="overflow-x-auto">
       <table className="w-full">
         <thead>
           <tr><th className="th w-14">Place</th><th className="th w-10">N°</th><th className="th">Cheval</th><th className="th hidden sm:table-cell">Jockey</th><th className="th">Cote</th></tr>
@@ -979,6 +980,7 @@ function Resultats({ arrivee, parts, openHorse, ctx, report }) {
           })}
         </tbody>
       </table>
+      </div>
     </div>
   )
 }
