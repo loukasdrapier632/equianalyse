@@ -8,10 +8,10 @@ import { cote as fmtCote, pct } from '../utils/format.js'
 import { musiqueScore } from '../services/stats.js'
 import { confidenceScore, scoreBadge, eloRank } from '../services/score.js'
 import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
-import { FormScatter } from '../components/charts.jsx'
+import { FormScatter, Bars } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
 import { CordesExplorer } from '../components/CordesPanel.jsx'
-import { listHippodromes, hippodromeDeepStats, historyConfigured } from '../services/history.js'
+import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats } from '../services/history.js'
 
 export default function Data() {
   const pmuDate = toPmuDate()
@@ -43,9 +43,123 @@ export default function Data() {
       {course && <CrossView pmuDate={pmuDate} course={course} />}
       {course && <BzhSection pmuDate={pmuDate} course={course} />}
       <EloRanking pmuDate={pmuDate} />
+      <GlobalStats />
       <HippodromeDeepStats />
       <CordesExplorer />
     </div>
+  )
+}
+
+// --- Classements de saison + tendances (index PMU complet) --------------------
+// Deux blocs pilotés par un sélecteur de saison partagé : classements jockeys/
+// entraîneurs, top chevaux, volume mensuel et répartition par discipline. Agrégés
+// via les RPC index_trends / season_stats (cf. supabase_global_stats.sql).
+function GlobalStats() {
+  const { openPerson, openHorse } = useApp()
+  const [trends, setTrends] = useState(null)
+  const [year, setYear] = useState(undefined) // undefined = pas encore initialisé ; null = toutes
+  const [season, setSeason] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [setupNeeded, setSetupNeeded] = useState(false)
+
+  useEffect(() => {
+    indexTrends().then((r) => {
+      if (!r.available) { if (r.needsSetup) setSetupNeeded(true); setTrends({ years: [], months: [], disciplines: [] }); setYear(null); return }
+      setTrends(r.trends)
+      setYear((y) => (y === undefined ? (r.trends.years?.[0]?.year ?? null) : y)) // défaut : saison la + récente
+    })
+  }, [])
+
+  useEffect(() => {
+    if (year === undefined) return
+    let dead = false
+    setLoading(true); setSeason(null)
+    seasonStats(year).then((r) => {
+      if (dead) return
+      if (!r.available) { if (r.needsSetup) setSetupNeeded(true) } else setSeason(r.stats)
+      setLoading(false)
+    })
+    return () => { dead = true }
+  }, [year])
+
+  if (!historyConfigured()) return null // Supabase non configuré : sections masquées
+
+  if (setupNeeded) {
+    return (
+      <Section title="🏅 Classements & tendances (index PMU)">
+        <EmptyState
+          icon="🛠️"
+          title="Index à préparer"
+          hint="Exécute supabase_global_stats.sql dans Supabase (SQL Editor) pour activer les classements de saison et les tendances."
+        />
+      </Section>
+    )
+  }
+
+  const yearSelect = trends && (
+    <select className="input-sm" value={year ?? ''} onChange={(e) => setYear(e.target.value === '' ? null : Number(e.target.value))}>
+      <option value="">Toutes les saisons</option>
+      {(trends.years || []).map((y) => (
+        <option key={y.year} value={y.year}>{y.year} · {fmtInt(y.courses)} courses</option>
+      ))}
+    </select>
+  )
+
+  const s = season
+
+  return (
+    <>
+      <Section title="🏅 Classements de la saison (toutes pistes)" right={yearSelect}>
+        {!trends || loading ? (
+          <Spinner label="Agrégation de la saison…" />
+        ) : !s ? (
+          <EmptyState icon="📡" title="Index PMU vide" hint="Lance le crawl (server/indexer.mjs) pour alimenter l'index." />
+        ) : (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4 max-w-md">
+              <Kpi label="Saison" value={year ?? 'Toutes'} />
+              <Kpi label="Courses" value={fmtInt(s.courses)} />
+              <Kpi label="Partants" value={fmtInt(s.partants)} />
+            </div>
+            <div className="grid md:grid-cols-2 gap-4">
+              <Leaderboard title="🏇 Meilleurs jockeys" rows={s.topJockeys} onName={(n) => openPerson('jockey', n)} />
+              <Leaderboard title="🎓 Meilleurs entraîneurs" rows={s.topEntraineurs} onName={(n) => openPerson('entraineur', n)} />
+            </div>
+          </>
+        )}
+      </Section>
+
+      <Section title="🐎 Top chevaux & tendances" right={yearSelect}>
+        {!trends || loading ? (
+          <Spinner label="Calcul des tendances…" />
+        ) : (
+          <>
+            {s?.topChevaux?.length > 0 && (
+              <div className="mb-4">
+                <Leaderboard title={`🏆 Chevaux les plus victorieux · ${year ?? 'toutes saisons'}`} rows={s.topChevaux} onName={(n) => openHorse(n)} />
+              </div>
+            )}
+
+            {(trends.months || []).length > 1 && (
+              <div className="mb-4">
+                <h4 className="text-xs font-semibold text-muted uppercase mb-1">Volume de courses · 24 derniers mois</h4>
+                <Bars
+                  data={trends.months.map((m) => ({ label: m.month.slice(2), courses: m.courses }))}
+                  dataKey="courses" labelKey="label" pct={false} height={180}
+                />
+              </div>
+            )}
+
+            {(trends.disciplines || []).length > 0 && (
+              <div>
+                <h4 className="text-xs font-semibold text-muted uppercase mb-2">Répartition par discipline (tout l'index)</h4>
+                <BarList rows={trends.disciplines.map((d) => ({ label: d.discipline, value: d.courses }))} />
+              </div>
+            )}
+          </>
+        )}
+      </Section>
+    </>
   )
 }
 
@@ -134,7 +248,7 @@ function HippodromeDeepStats() {
               {(s.distances || []).length > 0 && (
                 <div className="mt-4">
                   <h4 className="text-xs font-semibold text-muted uppercase mb-2">Distances les plus courues</h4>
-                  <DistanceBars rows={s.distances} />
+                  <BarList rows={s.distances.map((d) => ({ label: `${d.distance} m`, value: d.courses }))} />
                 </div>
               )}
             </>
@@ -190,18 +304,18 @@ function Leaderboard({ title, rows, onName }) {
   )
 }
 
-// Barres horizontales des distances types (relatives au max).
-function DistanceBars({ rows }) {
-  const max = Math.max(...rows.map((r) => r.courses), 1)
+// Barres horizontales génériques (relatives au max). rows = [{ label, value }].
+function BarList({ rows }) {
+  const max = Math.max(...rows.map((r) => r.value), 1)
   return (
     <div className="space-y-1.5">
       {rows.map((r) => (
-        <div key={r.distance} className="flex items-center gap-2">
-          <span className="text-sm font-mono w-16 shrink-0 text-right">{r.distance} m</span>
+        <div key={r.label} className="flex items-center gap-2">
+          <span className="text-sm font-mono w-24 shrink-0 text-right truncate">{r.label}</span>
           <div className="flex-1 h-4 rounded bg-page overflow-hidden">
-            <div className="h-full bg-green/70" style={{ width: `${(r.courses / max) * 100}%` }} />
+            <div className="h-full bg-green/70" style={{ width: `${(r.value / max) * 100}%` }} />
           </div>
-          <span className="text-xs text-muted w-10 shrink-0">{fmtInt(r.courses)}</span>
+          <span className="text-xs text-muted w-10 shrink-0">{fmtInt(r.value)}</span>
         </div>
       ))}
     </div>

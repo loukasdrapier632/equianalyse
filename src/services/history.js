@@ -130,6 +130,24 @@ export async function hippodromeDeepStats(hippodrome) {
   return { available: true, stats: data }
 }
 
+// Tendances de l'index : années disponibles, volume mensuel (24 mois), répartition
+// par discipline. Nécessite supabase_global_stats.sql.
+export async function indexTrends() {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const { data, error } = await sb.rpc('index_trends')
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, trends: data }
+}
+
+// Classements d'une saison (toutes pistes) : meilleurs jockeys/entraîneurs/chevaux.
+// `year` = null → toutes les saisons. Nécessite supabase_global_stats.sql.
+export async function seasonStats(year = null) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const { data, error } = await sb.rpc('season_stats', { yr: year })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, stats: data }
+}
+
 // Vue/fonction absente (SQL pas encore exécuté) → on invite à lancer le setup plutôt
 // que d'afficher une erreur brute. Codes PostgREST : PGRST202 (fonction), PGRST205
 // (table/vue) ; le code SQL 42P01 = relation inexistante.
