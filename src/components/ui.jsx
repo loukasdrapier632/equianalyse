@@ -104,14 +104,14 @@ export function HorseName({ nom, onClick, className = '' }) {
 
 // Nom de jockey/entraîneur cliquable -> fiche (PersonSheet). Réutilisable partout :
 // récupère openPerson du contexte lui-même (pas besoin de le passer en prop).
-export function PersonName({ nom, kind, className = '' }) {
+export function PersonName({ nom, kind, className = '', title }) {
   const { openPerson } = useApp()
   if (!nom || nom === '—') return <span className={className}>—</span>
   return (
     <button
       onClick={(e) => { e.stopPropagation(); openPerson(kind, nom) }}
       className={`hover:text-green hover:underline text-left ${className}`}
-      title={`Fiche ${kind === 'jockey' ? 'jockey' : 'entraîneur'}`}
+      title={title || `Fiche ${kind === 'jockey' ? 'jockey' : 'entraîneur'}`}
     >
       {nom}
     </button>

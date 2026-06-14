@@ -20,6 +20,9 @@ import { OddsSparkline } from './charts.jsx'
 import RaceRating from './RaceRating.jsx'
 import { CourseCordesInner } from './CordesPanel.jsx'
 
+// Clé de comparaison souple d'un nom de jockey (accents/casse/ponctuation ignorés).
+const jockeyKey = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]/g, '')
+
 export default function CourseView({ course }) {
   const { pmuDate, R, C } = course
   const { pop, openHorse, openReplay, openCourse } = useApp()
@@ -36,8 +39,38 @@ export default function CourseView({ course }) {
   const [detail, setDetail] = useState(null) // détail course PMU brut (conditions, allocation…)
   const [tracking, setTracking] = useState(null) // rapport tracking FG : {available, url}
   const [eq, setEq] = useState(null) // notes Avant course Equidia : {notes:{num:{...}}, presentation}
+  const [soloJockeys, setSoloJockeys] = useState(null) // jockeys montant 1 SEULE fois sur la réunion
 
   const status = raceStatus(course.heure, !!arrivee)
+
+  // Jockeys qui ne montent qu'une seule fois sur toute la réunion : signal classique
+  // (un jockey ne se déplace souvent que pour un cheval qu'il juge bien placé). On
+  // agrège les partants de TOUTES les courses de la réunion (participants en cache).
+  useEffect(() => {
+    let dead = false
+    setSoloJockeys(null)
+    getProgramme(pmuDate)
+      .then((prog) => {
+        const inReunion = flattenProgramme(prog).courses.filter((c) => c.R === R)
+        if (!inReunion.length) return null
+        return Promise.all(inReunion.map((c) => getParticipants(pmuDate, R, c.C).catch(() => null)))
+      })
+      .then((all) => {
+        if (dead || !all) return
+        const count = new Map()
+        for (const pData of all) {
+          for (const part of pData?.participants || []) {
+            const np = normParticipant(part)
+            if (np.nonPartant) continue
+            const k = jockeyKey(np.jockey)
+            if (k) count.set(k, (count.get(k) || 0) + 1)
+          }
+        }
+        setSoloJockeys(new Set([...count.entries()].filter(([, n]) => n === 1).map(([k]) => k)))
+      })
+      .catch(() => {})
+    return () => { dead = true }
+  }, [pmuDate, R])
 
   useEffect(() => {
     let dead = false
@@ -204,6 +237,7 @@ export default function CourseView({ course }) {
                     cond={{ hippodrome: course.hippodrome, distance: course.distance, terrain: terrain?.intitule || terrain?.typePiste || null, allocation }}
                     hasValeur={hasValeur} decharge={decharges.get(p.num)}
                     outlook={outlook}
+                    soloJockey={!!soloJockeys && soloJockeys.has(jockeyKey(p.jockey))}
                     eqNote={eq?.notes?.[p.num]}
                     expanded={expanded === p.num}
                     onExpand={() => setExpanded(expanded === p.num ? null : p.num)}
@@ -255,7 +289,10 @@ export default function CourseView({ course }) {
   )
 }
 
-function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, outlook, eqNote, expanded, onExpand, openHorse }) {
+function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, outlook, soloJockey, eqNote, expanded, onExpand, openHorse }) {
+  const jkProps = soloJockey
+    ? { className: 'text-rose-600 font-semibold', title: 'Ce jockey ne monte qu’une seule fois sur la réunion' }
+    : {}
   const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
   const history = useMemo(() => (perfs ? extractHorseHistory(perfs, p.nom) : null), [perfs, p.nom])
   const layoff = useMemo(() => (history ? layoffInfo(history, pmuToIso(ctx.pmuDate)) : null), [history, ctx.pmuDate])
@@ -350,7 +387,7 @@ function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, o
             )}
           </span>
           <div className="text-xs text-muted sm:hidden flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-            <PersonName nom={p.jockey} kind="jockey" />
+            <PersonName nom={p.jockey} kind="jockey" {...jkProps} />
             {p.entraineur && p.entraineur !== '—' && (
               <span>Ent. <PersonName nom={p.entraineur} kind="entraineur" /></span>
             )}
@@ -365,7 +402,7 @@ function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, o
           </div>
         </td>
         <td className="td hidden sm:table-cell text-sm">
-          <PersonName nom={p.jockey} kind="jockey" />
+          <PersonName nom={p.jockey} kind="jockey" {...jkProps} />
         </td>
         <td className="td hidden md:table-cell text-sm text-muted">
           <PersonName nom={p.entraineur} kind="entraineur" />
