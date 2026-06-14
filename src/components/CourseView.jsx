@@ -399,6 +399,9 @@ function PartantRow({ p, ctx, allCotes, showScore, perfs, bzh, cond, hasValeur, 
           </span>
           <div className="text-xs text-muted sm:hidden flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
             <PersonName nom={p.jockey} kind="jockey" />
+            {p.entraineur && p.entraineur !== '—' && (
+              <span>Ent. <PersonName nom={p.entraineur} kind="entraineur" /></span>
+            )}
             {p.poids != null && (
               <span>
                 {p.poids} kg
