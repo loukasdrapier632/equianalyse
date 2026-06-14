@@ -1,7 +1,7 @@
 // Fiche cheval style Equidia : panneau identité vert à gauche, analyses à droite.
 // Identité + historique = données RÉELLES PMU (participants + performances-detaillees).
 import { useEffect, useMemo, useState } from 'react'
-import { getParticipants, getPerformances, extractIdentity, extractHorseHistory, disciplineLabel, getFullPastRace } from '../services/pmu.js'
+import { getParticipants, getPerformances, extractIdentity, extractHorseHistory, disciplineLabel, getFullPastRace, isGalop } from '../services/pmu.js'
 import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
@@ -14,6 +14,18 @@ import { PositionsLine, Bars, ProfileRadar } from './charts.jsx'
 import DeepHistory from './DeepHistory.jsx'
 
 const histKey = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+// Famille de discipline du cheval (true=galop, false=trot, null=indéterminé),
+// d'après son historique PMU authentique (apparié par PMU) + sa race. Sert à
+// écarter un homonyme de l'autre famille dans l'index (keyé par nom seul).
+function horseFamily(hist, race) {
+  const g = (hist || []).filter((h) => isGalop(h.discipline)).length
+  const t = (hist || []).filter((h) => h.discipline && !isGalop(h.discipline)).length
+  if (g !== t) return g > t
+  if (/trott?eur/i.test(race || '')) return false
+  if (/sang|arabe|aqps/i.test(race || '')) return true
+  return null
+}
 
 // Une perf de l'index Supabase -> ligne d'historique (format HistoryTable +
 // PastRaceField). Moins de détail que PMU (pas de terrain/allocation/écart) mais
@@ -86,8 +98,10 @@ export default function HorseSheet({ nom, perfCtx }) {
       // PMU plafonne coursesCourues à 10 → on prolonge avec l'index Supabase
       // (courses plus anciennes que les 10 de PMU). S'active dès que l'index est
       // configuré ET alimenté (node server/indexer.mjs) ; sinon ne change rien.
+      // L'index est keyé par nom seul → filtre la famille du cheval pour écarter
+      // un homonyme (trotteur vs galopeur).
       if (historyConfigured()) {
-        deepHistory('cheval', nom).then((res) => {
+        deepHistory('cheval', nom, { galop: horseFamily(hist, id?.race) }).then((res) => {
           if (dead || !res.available || !res.perfs?.length) return
           const seen = new Set(hist.map((h) => `${h.iso}|${histKey(h.hippodrome)}`))
           const extra = res.perfs
@@ -112,6 +126,7 @@ export default function HorseSheet({ nom, perfCtx }) {
   const preferred = useMemo(() => preferredConditions(stats), [stats])
   const verdicts = useMemo(() => conditionVerdicts(hist, ctx || {}), [hist, ctx])
   const cls = useMemo(() => classMove(hist, ctx?.allocation), [hist, ctx])
+  const horseGalop = useMemo(() => horseFamily(hist, id?.race), [hist, id])
   const followed = isFollowed(nom)
 
   return (
@@ -195,7 +210,7 @@ export default function HorseSheet({ nom, perfCtx }) {
           <HistoryTable hist={hist} loading={loading} nom={nom} />
 
           {/* Historique profond depuis notre index PMU (Supabase) */}
-          <DeepHistory kind="cheval" name={nom} />
+          <DeepHistory kind="cheval" name={nom} galop={horseGalop} />
 
           {/* Graphiques (calculés sur l'historique réel PMU) */}
           {stats.courses > 0 && (

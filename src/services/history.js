@@ -19,9 +19,16 @@ function normName(s) {
 
 const COL = { jockey: 'jockey_norm', entraineur: 'entraineur_norm', cheval: 'cheval_norm' }
 
+// L'index est keyé par NOM seul : un cheval galopeur et un trotteur homonymes y
+// sont confondus. La famille de discipline permet d'écarter l'homonyme (un cheval
+// ne court que dans une seule famille). Galop = plat + obstacle ; le reste = trot.
+const GALOP_DISC = /^(PLAT|HAIE|STEEPLE|CROSS|OBSTACLE)/i
+const isGalopDisc = (d) => GALOP_DISC.test(String(d || ''))
+
 // Historique profond d'une personne/cheval depuis l'index PMU.
+// `opts.galop` (true|false|null) : filtre la famille de discipline (cheval homonyme).
 // Renvoie { available, perfs[] } ; perfs au format attendu par perfBreakdown.
-export async function deepHistory(kind, pmuName) {
+export async function deepHistory(kind, pmuName, { galop = null } = {}) {
   if (!sb) return { available: false, reason: 'index PMU non configuré' }
   const col = COL[kind]
   if (!col || !pmuName) return { available: false, reason: 'paramètres invalides' }
@@ -32,13 +39,15 @@ export async function deepHistory(kind, pmuName) {
     .order('date', { ascending: false })
     .limit(5000)
   if (error) return { available: false, reason: error.message }
-  const perfs = (data || []).map((r) => ({
+  let perfs = (data || []).map((r) => ({
     etat: 'PARTANT', rang: r.rang, date: r.date,
     hippodrome: r.hippodrome, distance: r.distance, discipline: r.discipline,
     terrain: null, poids: null,
     cheval: r.cheval, jockey: r.jockey, entraineur: r.entraineur,
     cote: r.cote, nbPartants: r.nb_partants,
   }))
+  // Écarte les courses de l'autre famille (homonyme) ; garde les lignes sans discipline.
+  if (galop !== null) perfs = perfs.filter((p) => !p.discipline || isGalopDisc(p.discipline) === galop)
   return { available: true, perfs }
 }
 

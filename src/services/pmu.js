@@ -97,7 +97,7 @@ export function disciplineLabel(d) {
 }
 
 export const isGalop = (d) =>
-  ['PLAT', 'HAIES', 'STEEPLE', 'STEEPLECHASE', 'CROSS', 'OBSTACLE'].includes((d || '').toUpperCase())
+  ['PLAT', 'HAIE', 'HAIES', 'STEEPLE', 'STEEPLECHASE', 'CROSS', 'OBSTACLE'].includes((d || '').toUpperCase())
 
 // Aplatit le programme en réunions + liste de courses normalisées.
 export function flattenProgramme(prog) {

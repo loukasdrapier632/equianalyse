@@ -14,7 +14,7 @@ function PctCell({ n, pct, good }) {
   return <td className="td"><span className={`chip text-xs ${cls}`}>{n} ({pct}%)</span></td>
 }
 
-export default function DeepHistory({ kind, name }) {
+export default function DeepHistory({ kind, name, galop = null }) {
   const [perfs, setPerfs] = useState(null)
   const [state, setState] = useState('loading') // loading | ok | empty | off
   const [dim, setDim] = useState('hippodrome')
@@ -23,14 +23,14 @@ export default function DeepHistory({ kind, name }) {
     if (!historyConfigured()) { setState('off'); return }
     let dead = false
     setState('loading'); setPerfs(null)
-    deepHistory(kind, name).then((r) => {
+    deepHistory(kind, name, { galop }).then((r) => {
       if (dead) return
       if (!r.available) { setState('off'); return }
       setPerfs(r.perfs)
       setState(r.perfs.length ? 'ok' : 'empty')
     })
     return () => { dead = true }
-  }, [kind, name])
+  }, [kind, name, galop])
 
   const period = useMemo(() => perfWindow(perfs), [perfs])
   const gaps = useMemo(() => currentGaps(perfs), [perfs])
