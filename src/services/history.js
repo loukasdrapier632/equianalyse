@@ -107,3 +107,34 @@ export async function hippodromeStats(hippodrome) {
     topEntraineurs: top('entraineur', 'entraineur_norm'),
   }
 }
+
+// Liste des hippodromes indexés (vue hippodrome_list), triés par volume. Alimente le
+// sélecteur de l'onglet Data. Nécessite supabase_hippodrome_stats.sql.
+export async function listHippodromes() {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const { data, error } = await sb
+    .from('hippodrome_list')
+    .select('hippodrome,courses,partants,from_date,to_date')
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, rows: data || [] }
+}
+
+// Stats GLOBALES détaillées d'un hippodrome (tout l'historique indexé) via la fonction
+// RPC hippodrome_stats : volume, taux de victoire du favori, top jockeys/entraîneurs,
+// distances & disciplines types. 100 % réel. Nécessite supabase_hippodrome_stats.sql.
+export async function hippodromeDeepStats(hippodrome) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  if (!hippodrome) return { available: false, reason: 'hippodrome manquant' }
+  const { data, error } = await sb.rpc('hippodrome_stats', { hippo: hippodrome })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, stats: data }
+}
+
+// Vue/fonction absente (SQL pas encore exécuté) → on invite à lancer le setup plutôt
+// que d'afficher une erreur brute. Codes PostgREST : PGRST202 (fonction), PGRST205
+// (table/vue) ; le code SQL 42P01 = relation inexistante.
+function isMissingObject(error) {
+  return /PGRST202|PGRST205|42P01|could not find|does not exist|schema cache/i.test(
+    `${error?.code || ''} ${error?.message || ''}`
+  )
+}

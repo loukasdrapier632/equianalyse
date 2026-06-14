@@ -11,6 +11,7 @@ import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
 import { FormScatter } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
 import { CordesExplorer } from '../components/CordesPanel.jsx'
+import { listHippodromes, hippodromeDeepStats, historyConfigured } from '../services/history.js'
 
 export default function Data() {
   const pmuDate = toPmuDate()
@@ -42,9 +43,185 @@ export default function Data() {
       {course && <CrossView pmuDate={pmuDate} course={course} />}
       {course && <BzhSection pmuDate={pmuDate} course={course} />}
       <EloRanking pmuDate={pmuDate} />
+      <HippodromeDeepStats />
       <CordesExplorer />
     </div>
   )
+}
+
+// --- Stats globales par hippodrome (index PMU complet) -------------------------
+// Volume, taux de victoire du favori, meilleurs jockeys/entraîneurs, distances &
+// disciplines types — agrégés sur tout l'historique indexé via la fonction RPC
+// hippodrome_stats (cf. supabase_hippodrome_stats.sql).
+function HippodromeDeepStats() {
+  const { openPerson } = useApp()
+  const [list, setList] = useState(null)
+  const [hippo, setHippo] = useState('')
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    listHippodromes().then((r) => {
+      setList(r)
+      if (r.available) setHippo((h) => h || r.rows[0]?.hippodrome || '')
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!hippo) return
+    let dead = false
+    setLoading(true); setData(null)
+    hippodromeDeepStats(hippo).then((r) => { if (!dead) { setData(r); setLoading(false) } })
+    return () => { dead = true }
+  }, [hippo])
+
+  if (!historyConfigured()) return null // Supabase non configuré : section masquée
+
+  const setupNeeded = (list && !list.available && list.needsSetup) || (data && !data.available && data.needsSetup)
+  const s = data?.available ? data.stats : null
+
+  return (
+    <Section
+      title="🏟️ Stats par hippodrome (index PMU complet)"
+      right={s && <Badge className="bg-page text-muted">{fmtInt(s.courses)} courses · {periodLabel(s.from, s.to)}</Badge>}
+    >
+      {setupNeeded ? (
+        <EmptyState
+          icon="🛠️"
+          title="Index à préparer"
+          hint="Exécute supabase_hippodrome_stats.sql dans Supabase (SQL Editor) pour activer les stats globales par hippodrome."
+        />
+      ) : !list ? (
+        <Spinner label="Chargement des hippodromes…" />
+      ) : !list.available || !list.rows.length ? (
+        <EmptyState icon="📡" title="Index PMU vide" hint="Lance le crawl (server/indexer.mjs) pour alimenter l'index." />
+      ) : (
+        <>
+          <select className="input mb-3" value={hippo} onChange={(e) => setHippo(e.target.value)}>
+            {list.rows.map((h) => (
+              <option key={h.hippodrome} value={h.hippodrome}>
+                {h.hippodrome} · {fmtInt(h.courses)} courses
+              </option>
+            ))}
+          </select>
+
+          {loading && <Spinner label="Agrégation de l'historique…" />}
+          {s && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mb-4">
+                <Kpi label="Courses" value={fmtInt(s.courses)} />
+                <Kpi label="Partants" value={fmtInt(s.partants)} />
+                <Kpi label="Peloton moy." value={s.avgField != null ? `${s.avgField}` : '—'} />
+                <Kpi label="Favori gagnant" value={s.favWinRate != null ? pct(s.favWinRate) : '—'} gold />
+                <Kpi label="Disciplines" value={(s.disciplines || []).length || '—'} />
+              </div>
+
+              {(s.disciplines || []).length > 1 && (
+                <div className="flex flex-wrap gap-1.5 mb-4">
+                  {s.disciplines.map((d) => (
+                    <span key={d.discipline} className="chip bg-green-soft text-green text-xs">
+                      {d.discipline} <b className="ml-1">{fmtInt(d.courses)}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid md:grid-cols-2 gap-4">
+                <Leaderboard title="🏇 Meilleurs jockeys" rows={s.topJockeys} onName={(n) => openPerson('jockey', n)} />
+                <Leaderboard title="🎓 Meilleurs entraîneurs" rows={s.topEntraineurs} onName={(n) => openPerson('entraineur', n)} />
+              </div>
+
+              {(s.distances || []).length > 0 && (
+                <div className="mt-4">
+                  <h4 className="text-xs font-semibold text-muted uppercase mb-2">Distances les plus courues</h4>
+                  <DistanceBars rows={s.distances} />
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </Section>
+  )
+}
+
+// Tableau de tête jockeys/entraîneurs : victoires, courses, taux, podiums.
+function Leaderboard({ title, rows, onName }) {
+  const list = rows || []
+  if (!list.length) return (
+    <div>
+      <h4 className="text-xs font-semibold text-muted uppercase mb-2">{title}</h4>
+      <p className="text-sm text-muted">Pas assez de données.</p>
+    </div>
+  )
+  const maxWins = Math.max(...list.map((r) => r.wins), 1)
+  return (
+    <div>
+      <h4 className="text-xs font-semibold text-muted uppercase mb-2">{title}</h4>
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead><tr><th className="th">Nom</th><th className="th">V.</th><th className="th hidden sm:table-cell">Crs</th><th className="th">%</th><th className="th hidden sm:table-cell">Pod.</th></tr></thead>
+          <tbody>
+            {list.map((r) => {
+              const taux = r.runs ? r.wins / r.runs : 0
+              return (
+                <tr key={r.nom} className="hover:bg-green-soft/40">
+                  <td className="td">
+                    <button className="font-semibold text-left hover:text-green hover:underline" onClick={() => onName(r.nom)}>{r.nom}</button>
+                  </td>
+                  <td className="td">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold gold-text w-6">{r.wins}</span>
+                      <div className="hidden sm:block w-12 h-1.5 rounded bg-page overflow-hidden">
+                        <div className="h-full bg-green-bright" style={{ width: `${(r.wins / maxWins) * 100}%` }} />
+                      </div>
+                    </div>
+                  </td>
+                  <td className="td hidden sm:table-cell text-sm text-muted">{r.runs}</td>
+                  <td className="td text-sm">{pct(taux)}</td>
+                  <td className="td hidden sm:table-cell text-sm text-muted">{r.podiums}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// Barres horizontales des distances types (relatives au max).
+function DistanceBars({ rows }) {
+  const max = Math.max(...rows.map((r) => r.courses), 1)
+  return (
+    <div className="space-y-1.5">
+      {rows.map((r) => (
+        <div key={r.distance} className="flex items-center gap-2">
+          <span className="text-sm font-mono w-16 shrink-0 text-right">{r.distance} m</span>
+          <div className="flex-1 h-4 rounded bg-page overflow-hidden">
+            <div className="h-full bg-green/70" style={{ width: `${(r.courses / max) * 100}%` }} />
+          </div>
+          <span className="text-xs text-muted w-10 shrink-0">{fmtInt(r.courses)}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Kpi({ label, value, gold }) {
+  return (
+    <div className="rounded bg-page px-2 py-2 text-center">
+      <div className={`font-bold text-lg ${gold ? 'gold-text' : 'text-green-deep'}`}>{value}</div>
+      <div className="text-[10px] text-muted uppercase">{label}</div>
+    </div>
+  )
+}
+
+const fmtInt = (n) => (n == null ? '—' : Number(n).toLocaleString('fr-FR'))
+const periodLabel = (from, to) => {
+  const y = (d) => (d ? new Date(d).getFullYear() : null)
+  const a = y(from), b = y(to)
+  return a && b ? (a === b ? `${a}` : `${a}–${b}`) : '—'
 }
 
 // --- Vue croisée : PMU réel + ELO BZH si disponible ----------------------------
