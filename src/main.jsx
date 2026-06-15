@@ -35,6 +35,14 @@ const synced = syncFromSupabase().then(hydrate).catch(() => {})
 Promise.race([synced, new Promise((r) => setTimeout(r, 3500))]).finally(mount)
 
 // PWA : installable + démarrage hors-ligne du shell (le SW n'intercepte jamais /api).
+// Quand une nouvelle version du SW prend la main (nouveau déploiement), on recharge
+// UNE fois pour servir le bundle à jour — évite de rester bloqué sur du JS périmé.
 if ('serviceWorker' in navigator) {
+  let refreshing = false
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return
+    refreshing = true
+    location.reload()
+  })
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}))
 }
