@@ -112,3 +112,25 @@ export function exportAll() {
   }
   return out
 }
+
+// Importe une sauvegarde (objet { clé: valeur }) en la FUSIONNANT avec l'existant
+// local (mergeValue : rien n'est écrasé/perdu) puis en repoussant vers Supabase.
+// Sert de filet de sécurité fiable quand la sync cloud échoue sur un gros store
+// (ex. horsesDB) : export sur un appareil → import sur l'autre. Renvoie le nb de
+// clés importées. NB : recharger la page ensuite pour ré-hydrater les services.
+export function importAll(data) {
+  if (!data || typeof data !== 'object') return 0
+  let n = 0
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue
+    const merged = mergeValue(readLocal(key), value)
+    try { localStorage.setItem(PREFIX + key, JSON.stringify(merged)) } catch (e) { console.error('import:local', e) }
+    if (sb) {
+      sb.from(TABLE)
+        .upsert({ key, value: merged, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+        .then(({ error }) => { if (error) console.warn('import:push', error.message) })
+    }
+    n++
+  }
+  return n
+}
