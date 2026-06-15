@@ -2,7 +2,7 @@
 // shell. RÈGLE : on ne met JAMAIS en cache /api/* (données réelles PMU/stats),
 // ni les requêtes cross-origin. Navigation = réseau d'abord (fallback shell),
 // assets statiques = cache d'abord.
-const CACHE = 'ea2-shell-v4'
+const CACHE = 'ea2-shell-v5'
 
 self.addEventListener('install', () => self.skipWaiting())
 

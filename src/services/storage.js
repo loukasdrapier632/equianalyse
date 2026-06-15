@@ -10,6 +10,32 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 const sb = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 
+// Évince le cache de DONNÉES (régénérable depuis les API) pour libérer de la place.
+// Ne touche JAMAIS aux données perso (ea2:user:). `aggressive` retire aussi les
+// entrées sans expiration (résultats définitifs, TTL Infini) qui sont le gros du
+// remplissage. Sert à garantir que les données perso ont toujours la priorité.
+function evictCache(aggressive) {
+  for (const k of Object.keys(localStorage)) {
+    if (!k.startsWith('ea2:') || k.startsWith(PREFIX)) continue // garde ea2:user:*
+    if (aggressive) { localStorage.removeItem(k); continue }
+    try {
+      const { exp } = JSON.parse(localStorage.getItem(k) || '{}')
+      if (exp === undefined || exp === null || Date.now() > exp) localStorage.removeItem(k)
+    } catch { localStorage.removeItem(k) }
+  }
+}
+
+// Écrit en localStorage en garantissant la place aux données perso : si le quota
+// est plein, on purge le cache (d'abord l'expirable, puis tout) et on réessaie.
+function safeSetItem(fullKey, str) {
+  try { localStorage.setItem(fullKey, str); return true } catch { /* plein */ }
+  evictCache(false)
+  try { localStorage.setItem(fullKey, str); return true } catch { /* encore plein */ }
+  evictCache(true)
+  try { localStorage.setItem(fullKey, str); return true }
+  catch (e) { console.warn('storage:quota', fullKey, e?.name || e); return false }
+}
+
 export function loadUser(key, fallback) {
   try {
     const raw = localStorage.getItem(PREFIX + key)
@@ -72,11 +98,7 @@ if (typeof window !== 'undefined') {
 }
 
 export function saveUser(key, value) {
-  try {
-    localStorage.setItem(PREFIX + key, JSON.stringify(value))
-  } catch (e) {
-    console.error('storage:local', e)
-  }
+  safeSetItem(PREFIX + key, JSON.stringify(value))
   if (!sb) return
   if (CHUNKED[key]) {
     scheduleChunkFlush(key, value)
@@ -168,8 +190,7 @@ export async function syncFromSupabase() {
           // ancienne version (les buckets ne vivent QUE dans le cloud).
           for (let i = 0; i < CHUNKED[key]; i++) localStorage.removeItem(`${PREFIX}${key}#${i}`)
         }
-        try { localStorage.setItem(PREFIX + key, JSON.stringify(merged)) }
-        catch (e) { console.warn('sync:write', key, e?.name || e) }
+        safeSetItem(PREFIX + key, JSON.stringify(merged))
 
         if (CHUNKED[key]) {
           // Pousse les buckets dont le contenu fusionné diffère du distant.
