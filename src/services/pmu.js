@@ -387,6 +387,7 @@ export function extractHorseHistory(perfData, nom) {
           jockey: x.nomJockey || '',
           poids: x.poidsJockey != null ? x.poidsJockey / 10 : null,
           corde: x.corde ?? null,
+          casaque: x.urlCasaque || null,
           ecart: x.place?.place === 1 ? 'Vainqueur' : parseEcart(x.distanceAvecPrecedent?.knownValue),
           itsHim: !!x.itsHim,
         }))

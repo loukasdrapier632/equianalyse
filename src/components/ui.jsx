@@ -67,7 +67,7 @@ export function Casaque({ url, alt = '', size = 'h-6 w-6' }) {
       loading="lazy"
       referrerPolicy="no-referrer"
       onError={(e) => { e.currentTarget.style.display = 'none' }}
-      className={`${size} object-contain rounded-sm bg-white shrink-0`}
+      className={`${size} max-w-none object-contain rounded-sm bg-white shrink-0`}
     />
   )
 }

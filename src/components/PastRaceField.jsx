@@ -121,6 +121,13 @@ export default function PastRaceField({ race, highlight }) {
                           <span className="chip bg-green text-white text-[10px]" title={`À suivre : ${unlucky.reasons.join(' · ')} (commentaire d'après-course)`}>🍀</span>
                         )}
                       </span>
+                      {/* Sur mobile, les colonnes Jockey/Poids/Corde sont masquées : on
+                          les réaffiche en sous-ligne compacte pour tout voir sans scroll. */}
+                      <div className="text-xs text-muted sm:hidden flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                        {f.jockey && <PersonName nom={f.jockey} kind="jockey" />}
+                        {f.poids != null && <span>{f.poids} kg</span>}
+                        {f.corde != null && <span>Corde {f.corde}</span>}
+                      </div>
                     </td>
                     <td className="td hidden sm:table-cell text-sm"><PersonName nom={f.jockey} kind="jockey" /></td>
                     <td className="td hidden md:table-cell text-sm">{f.poids != null ? f.poids + ' kg' : '—'}</td>
