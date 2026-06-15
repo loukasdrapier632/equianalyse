@@ -15,6 +15,7 @@ export const load = {
   analyseia: () => import('../tabs/AnalyseIA.jsx'),
   fiabilite: () => import('../tabs/Fiabilite.jsx'),
   media: () => import('../tabs/Media.jsx'),
+  papier: () => import('../tabs/Papier.jsx'),
   journal: () => import('../tabs/Journal.jsx'),
   archives: () => import('../tabs/Archives.jsx'),
   data: () => import('../tabs/Data.jsx'),

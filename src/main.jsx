@@ -8,6 +8,7 @@ import { reloadJournal } from './services/journal.js'
 import { reloadRatings } from './services/ratings.js'
 import { reloadHorsesDB } from './services/horsesDB.js'
 import { reloadOdds } from './services/odds.js'
+import { reloadPapier } from './services/papier.js'
 import { initTheme } from './services/theme.js'
 
 initTheme()
@@ -15,7 +16,7 @@ initTheme()
 // Recharge les caches mémoire des services depuis le localStorage fusionné, puis
 // notifie les composants déjà montés (utile si la sync finit après le 1er rendu).
 function hydrate() {
-  reloadWatchlist(); reloadJournal(); reloadRatings(); reloadHorsesDB(); reloadOdds()
+  reloadWatchlist(); reloadJournal(); reloadRatings(); reloadHorsesDB(); reloadOdds(); reloadPapier()
 }
 
 function mount() {

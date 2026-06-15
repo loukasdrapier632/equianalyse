@@ -22,7 +22,51 @@ export function reloadJournal() {
   listeners.forEach((fn) => fn())
 }
 
-export const BET_TYPES = ['Gagnant', 'Placé', 'Couplé', 'Tiercé', 'Quarté', 'Quinté']
+// Catalogue des types de paris : libellé, nb de chevaux conseillé, famille de
+// rapports PMU correspondante. Source unique (Journal + Papier). Les 6 premiers
+// libellés sont conservés à l'identique pour ne pas casser les paris déjà saisis.
+export const BET_DEFS = [
+  { type: 'Gagnant', picks: 1, family: 'E_SIMPLE_GAGNANT' },
+  { type: 'Placé', picks: 1, family: 'E_SIMPLE_PLACE' },
+  { type: 'Couplé', picks: 2, family: 'E_COUPLE_GAGNANT' },
+  { type: 'Couplé Ordre', picks: 2, family: 'E_COUPLE_ORDRE' },
+  { type: 'Couplé Placé', picks: 2, family: 'E_COUPLE_PLACE' },
+  { type: 'Trio', picks: 3, family: 'E_TRIO' },
+  { type: 'Tiercé', picks: 3, family: 'E_TIERCE' },
+  { type: '2 sur 4', picks: 4, family: 'E_DEUX_SUR_QUATRE' },
+  { type: 'Quarté', picks: 4, family: 'E_QUARTE_PLUS' },
+  { type: 'Quinté', picks: 5, family: 'E_QUINTE_PLUS' },
+  { type: 'Multi', picks: 4, family: 'E_MULTI' },
+  { type: 'Pick 5', picks: 5, family: 'E_PICK5' },
+]
+export const BET_TYPES = BET_DEFS.map((d) => d.type)
+export const betDef = (type) => BET_DEFS.find((d) => d.type === type) || null
+
+// Nb de chevaux payés au « placé » selon la taille du peloton (règle PMU).
+const placedCount = (nb) => ((nb || 8) >= 8 ? 3 : 2)
+
+// Le pari est-il gagnant ? FONCTION PURE (testée). `arrivee` = [{position, num}]
+// triée, `nums` = sélection jouée dans l'ordre, `nbPartants` pour le nb de placés.
+export function betWon(type, nums, arrivee, nbPartants) {
+  const order = (arrivee || []).map((a) => a.num)
+  const inTop = (k, n) => order.slice(0, k).includes(n)
+  const places = placedCount(nbPartants)
+  switch (type) {
+    case 'Gagnant': return order[0] === nums[0]
+    case 'Placé': return order.slice(0, places).includes(nums[0])
+    case 'Couplé Ordre': return order[0] === nums[0] && order[1] === nums[1]
+    case 'Couplé Placé': return nums.length >= 2 && nums.every((n) => order.slice(0, places).includes(n))
+    case 'Couplé': return nums.length >= 2 && nums.every((n) => inTop(2, n))
+    case 'Trio':
+    case 'Tiercé': return nums.length >= 3 && nums.every((n) => inTop(3, n))
+    case 'Quarté': return nums.length >= 4 && nums.every((n) => inTop(4, n))
+    case 'Quinté': return nums.length >= 5 && nums.every((n) => inTop(5, n))
+    case '2 sur 4': return nums.filter((n) => inTop(4, n)).length >= 2
+    case 'Multi': return nums.filter((n) => inTop(4, n)).length >= 4
+    case 'Pick 5': return nums.filter((n) => inTop(5, n)).length >= 5
+    default: return nums.length > 0 && nums.every((n) => inTop(nums.length, n))
+  }
+}
 
 export function allBets() {
   return [...bets].sort((a, b) => (b.placedAt || '').localeCompare(a.placedAt || ''))
@@ -38,17 +82,12 @@ export function deleteBet(id) {
   persist()
 }
 
-// Mapping type de pari -> famille de rapports PMU.
-const RAPPORT_FAMILY = {
-  Gagnant: 'E_SIMPLE_GAGNANT', Placé: 'E_SIMPLE_PLACE',
-  Couplé: 'E_COUPLE_GAGNANT', Tiercé: 'E_TIERCE', Quarté: 'E_QUARTE', Quinté: 'E_QUINTE',
-}
-
 function findRapport(rapportsData, type, nums) {
-  const wanted = RAPPORT_FAMILY[type]
+  const wanted = betDef(type)?.family
+  if (!wanted) return null
   const all = Array.isArray(rapportsData) ? rapportsData : []
   const fam = all.find((r) => (r.typePari || '') === wanted) ||
-    all.find((r) => (r.typePari || '').includes(wanted.replace('E_', '')))
+    all.find((r) => (r.typePari || '').includes(wanted.replace(/^E_/, '').replace(/_PLUS$/, '')))
   if (!fam) return null
   const sorted = [...nums].sort((a, b) => a - b)
   for (const rap of fam.rapports || []) {
@@ -70,17 +109,8 @@ export async function settleBet(bet) {
   if (!arrivee.length) return false
 
   const nums = bet.nums // [n1, n2...] dans l'ordre joué
-  let won = false
   let dividende = null
-
-  if (bet.type === 'Gagnant') won = arrivee[0]?.num === nums[0]
-  else if (bet.type === 'Placé') {
-    const nbPlaces = (bet.nbPartants || 8) >= 8 ? 3 : 2
-    won = arrivee.slice(0, nbPlaces).some((a) => a.num === nums[0])
-  } else {
-    const top = arrivee.slice(0, nums.length).map((a) => a.num)
-    won = nums.every((n) => top.includes(n))
-  }
+  const won = betWon(bet.type, nums, arrivee, bet.nbPartants)
 
   if (won) {
     const rapData = await getRapports(bet.pmuDate, bet.R, bet.C)

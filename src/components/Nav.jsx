@@ -12,6 +12,7 @@ const TABS = [
   ['analyseia', 'Analyse IA'],
   ['fiabilite', 'Fiabilité'],
   ['media', 'Média'],
+  ['papier', 'Papier'],
   ['journal', 'Journal'],
   ['archives', 'Archives'],
   ['data', 'Data'],

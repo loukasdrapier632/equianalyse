@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getProgramme, flattenProgramme, getParticipants, normParticipant } from '../services/pmu.js'
 import { toPmuDate, hhmm } from '../utils/dates.js'
-import { allBets, addBet, deleteBet, settlePending, journalStats, BET_TYPES, onJournalChange } from '../services/journal.js'
+import { allBets, addBet, deleteBet, settlePending, journalStats, BET_TYPES, betDef, onJournalChange } from '../services/journal.js'
 import { allRatings, ratingsCsv, onRatingsChange } from '../services/ratings.js'
 import { downloadCsv, euros, pct, cote as fmtCote } from '../utils/format.js'
 import { Section, Spinner, EmptyState, Stars, Badge } from '../components/ui.jsx'
@@ -71,7 +71,7 @@ function BetForm() {
     )
   }, [courseId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const needed = { Gagnant: 1, 'Placé': 1, 'Couplé': 2, 'Tiercé': 3, 'Quarté': 4, 'Quinté': 5 }[type] || 1
+  const needed = betDef(type)?.picks || 1
 
   const toggleNum = (n) => {
     setNums((prev) => prev.includes(n) ? prev.filter((x) => x !== n) : (prev.length < needed ? [...prev, n] : prev))

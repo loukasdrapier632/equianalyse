@@ -33,7 +33,7 @@ export function saveUser(key, value) {
 }
 
 // Toutes les clés de données perso gérées par l'app.
-const KEYS = ['watchlist', 'journal', 'ratings', 'horsesDB', 'odds']
+const KEYS = ['watchlist', 'journal', 'ratings', 'horsesDB', 'odds', 'papier']
 
 // Lit la valeur brute en localStorage (ou undefined si absente).
 function readLocal(key) {
