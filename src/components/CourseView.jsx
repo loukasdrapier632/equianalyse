@@ -11,6 +11,7 @@ import { hhmm, raceStatus, pmuToIso } from '../utils/dates.js'
 import { metres, cote as fmtCote, euros } from '../utils/format.js'
 import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
+import { evaluateOdds } from '../services/alerts.js'
 import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
 import { bzhCourse, equidiaNotes, trackingReport } from '../services/external.js'
@@ -20,6 +21,7 @@ import { OddsSparkline } from './charts.jsx'
 import RaceRating from './RaceRating.jsx'
 import { CourseCordesInner } from './CordesPanel.jsx'
 import PastRaceField from './PastRaceField.jsx'
+import CourseSummary from './CourseSummary.jsx'
 
 // Clé de comparaison souple d'un nom de jockey (accents/casse/ponctuation ignorés).
 const jockeyKey = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]/g, '')
@@ -86,6 +88,7 @@ export default function CourseView({ course }) {
         setParts(normed)
         setError(null)
         recordOdds(pmuDate, R, C, normed)
+        evaluateOdds({ pmuDate, R, C, hippodrome: course.hippodrome, libelle: course.libelle }, normed)
         indexParticipants(normed, {
           pmuDate, R, C, hippodrome: course.hippodrome, heure: course.heure,
           future: raceStatus(course.heure, false) === 'avenir',
@@ -198,6 +201,8 @@ export default function CourseView({ course }) {
         {!parts && !error && <Spinner label="Chargement des partants…" />}
 
         {parts && <RaceSignals parts={parts} ctx={{ pmuDate, R, C }} status={status} />}
+
+        <CourseSummary pmuDate={pmuDate} R={R} C={C} />
 
         {eq?.presentation && (
           <div className="px-4 pt-2">

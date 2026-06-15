@@ -8,6 +8,7 @@ export function AppProvider({ children }) {
   const [tab, setTabRaw] = useState('aujourdhui')
   const [stack, setStack] = useState([]) // [{kind:'course'|'horse'|'archivedRace', ...props}]
   const [watchlistOpen, setWatchlistOpen] = useState(false)
+  const [alertsOpen, setAlertsOpen] = useState(false)
   const [replay, setReplay] = useState(null) // {pmuDate, R, C, label} ou null
 
   const push = useCallback((view) => setStack((s) => [...s, view]), [])
@@ -24,8 +25,8 @@ export function AppProvider({ children }) {
   const closeReplay = useCallback(() => setReplay(null), [])
 
   const value = useMemo(
-    () => ({ tab, setTab, stack, push, pop, replace, openHorse, openCourse, openPerson, openArchivedRace, watchlistOpen, setWatchlistOpen, replay, openReplay, closeReplay }),
-    [tab, setTab, stack, push, pop, replace, openHorse, openCourse, openPerson, openArchivedRace, watchlistOpen, replay, openReplay, closeReplay]
+    () => ({ tab, setTab, stack, push, pop, replace, openHorse, openCourse, openPerson, openArchivedRace, watchlistOpen, setWatchlistOpen, alertsOpen, setAlertsOpen, replay, openReplay, closeReplay }),
+    [tab, setTab, stack, push, pop, replace, openHorse, openCourse, openPerson, openArchivedRace, watchlistOpen, alertsOpen, replay, openReplay, closeReplay]
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -3,6 +3,7 @@ import { AppProvider, useApp } from './components/AppContext.jsx'
 import Nav from './components/Nav.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import WatchlistPanel from './components/WatchlistPanel.jsx'
+import AlertsPanel from './components/AlertsPanel.jsx'
 import ReplayPanel from './components/ReplayPanel.jsx'
 import { Spinner } from './components/ui.jsx'
 import { load, prefetchAll } from './services/prefetch.js'
@@ -57,6 +58,7 @@ export default function App() {
       <Nav />
       <Main />
       <WatchlistPanel />
+      <AlertsPanel />
       <ReplayPanel />
     </AppProvider>
   )

@@ -1,8 +1,9 @@
-// Bandeau supérieur vert Equidia : logo + onglets + thème + bouton suivis.
-import { useState } from 'react'
+// Bandeau supérieur vert Equidia : logo + onglets + thème + alertes + suivis.
+import { useEffect, useState } from 'react'
 import { useApp } from './AppContext.jsx'
 import { getTheme, setTheme } from '../services/theme.js'
 import { prefetchTab } from '../services/prefetch.js'
+import { onAlertsChange, unreadCount } from '../services/alerts.js'
 
 const TABS = [
   ['aujourdhui', "Aujourd'hui"],
@@ -19,8 +20,10 @@ const TABS = [
 ]
 
 export default function Nav() {
-  const { tab, setTab, watchlistOpen, setWatchlistOpen } = useApp()
+  const { tab, setTab, watchlistOpen, setWatchlistOpen, alertsOpen, setAlertsOpen } = useApp()
   const [theme, setThemeState] = useState(getTheme())
+  const [unread, setUnread] = useState(unreadCount())
+  useEffect(() => onAlertsChange(() => setUnread(unreadCount())), [])
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)
@@ -40,6 +43,18 @@ export default function Nav() {
               title={theme === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
             >
               {theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'}
+            </button>
+            <button
+              onClick={() => setAlertsOpen(!alertsOpen)}
+              className={`chip relative border ${alertsOpen ? 'bg-gold text-ink border-gold' : 'border-white/30 text-white hover:bg-white/10'}`}
+              title="Alertes chute de cote"
+            >
+              🔔
+              {unread > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unread > 9 ? '9+' : unread}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setWatchlistOpen(!watchlistOpen)}

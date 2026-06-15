@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getProgramme, flattenProgramme, getParticipants, normParticipant, lbl, disciplineLabel } from '../services/pmu.js'
 import { recordOdds, oddsTrend } from '../services/odds.js'
+import { evaluateOdds } from '../services/alerts.js'
 import { toPmuDate, hhmm, raceStatus } from '../utils/dates.js'
 import { cote as fmtCote, metres } from '../utils/format.js'
 import { useApp } from '../components/AppContext.jsx'
@@ -100,6 +101,7 @@ function CourseDrops({ pmuDate, course, onBack }) {
       if (!data?.participants) { setError('Partants indisponibles.'); return }
       const parts = data.participants.map(normParticipant)
       recordOdds(pmuDate, R, C, parts) // accumule l'historique réel pour le suivi en direct
+      evaluateOdds({ pmuDate, R, C, hippodrome: course.hippodrome, libelle: course.libelle }, parts)
       const built = parts.map((p) => {
         const mv = p.cote == null ? null : oddsTrend(pmuDate, R, C, p.num, p.cote)
         const baisse = mv?.direction === 'down' ? Math.round(mv.dropPct * 1000) / 10 : 0
