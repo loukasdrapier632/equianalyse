@@ -10,6 +10,12 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 const sb = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 
+// On n'autorise les ÉCRITURES cloud qu'APRÈS une première réconciliation réussie
+// (syncFromSupabase) : tant que le local peut être un sous-ensemble du cloud, le
+// pousser écraserait des données (un appareil « pauvre » effaçait les 664 chevaux
+// d'un autre). Une fois la sync faite, local ⊇ cloud → pousser est sans perte.
+let syncReady = false
+
 // Évince le cache de DONNÉES (régénérable depuis les API) pour libérer de la place.
 // Ne touche JAMAIS aux données perso (ea2:user:). `aggressive` retire aussi les
 // entrées sans expiration (résultats définitifs, TTL Infini) qui sont le gros du
@@ -66,7 +72,7 @@ const flushTimers = {}
 
 function flushChunks(key) {
   const value = pendingChunk[key]
-  if (!sb || value === undefined) return
+  if (!sb || !syncReady || value === undefined) return
   const n = CHUNKED[key]
   const buckets = bucketize(value, n)
   const rows = []
@@ -99,7 +105,7 @@ if (typeof window !== 'undefined') {
 
 export function saveUser(key, value) {
   safeSetItem(PREFIX + key, JSON.stringify(value))
-  if (!sb) return
+  if (!sb || !syncReady) return // pas de push tant que le cloud n'a pas été fusionné en local
   if (CHUNKED[key]) {
     scheduleChunkFlush(key, value)
   } else {
@@ -217,6 +223,9 @@ export async function syncFromSupabase() {
         console.warn('sync:key', key, e?.message || e)
       }
     }
+    // Réconciliation réussie : le local contient désormais au moins tout le cloud,
+    // on peut autoriser les écritures cloud sans risque d'écrasement.
+    syncReady = true
   } catch (e) {
     console.warn('sync:supabase', e.message)
   }
