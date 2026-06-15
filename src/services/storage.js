@@ -157,30 +157,43 @@ export async function syncFromSupabase() {
     }
     const keys = new Set([...KEYS, ...Object.keys(remote)])
     for (const key of keys) {
-      const merged = mergeValue(readLocal(key), remote[key])
-      if (merged === undefined) continue
-      try { localStorage.setItem(PREFIX + key, JSON.stringify(merged)) } catch {}
+      // Isolation par clé : une clé qui plante ne doit JAMAIS empêcher les autres
+      // (notamment horsesDB) de se restaurer.
+      try {
+        const merged = mergeValue(readLocal(key), remote[key])
+        if (merged === undefined) continue
 
-      if (CHUNKED[key]) {
-        // Pousse les buckets dont le contenu fusionné diffère du distant.
-        const n = CHUNKED[key]
-        const remoteB = bucketize(remote[key] || {}, n)
-        const mergedB = bucketize(merged || {}, n)
-        const rows = []
-        for (let i = 0; i < n; i++) {
-          const rk = `${key}#${i}`
-          const mjson = JSON.stringify(mergedB[i])
-          lastBucketJson[rk] = mjson // état cloud connu après push
-          if (JSON.stringify(remoteB[i]) !== mjson) rows.push({ key: rk, value: mergedB[i], updated_at: new Date().toISOString() })
+        if (CHUNKED[key]) {
+          // Nettoie d'éventuelles clés chunk parasites laissées EN LOCAL par une
+          // ancienne version (les buckets ne vivent QUE dans le cloud).
+          for (let i = 0; i < CHUNKED[key]; i++) localStorage.removeItem(`${PREFIX}${key}#${i}`)
         }
-        if (rows.length) {
-          sb.from(TABLE).upsert(rows, { onConflict: 'key' })
-            .then(({ error }) => { if (error) console.warn('sync:chunks', error.message) })
+        try { localStorage.setItem(PREFIX + key, JSON.stringify(merged)) }
+        catch (e) { console.warn('sync:write', key, e?.name || e) }
+
+        if (CHUNKED[key]) {
+          // Pousse les buckets dont le contenu fusionné diffère du distant.
+          const n = CHUNKED[key]
+          const remoteB = bucketize(remote[key] || {}, n)
+          const mergedB = bucketize(merged || {}, n)
+          const rows = []
+          for (let i = 0; i < n; i++) {
+            const rk = `${key}#${i}`
+            const mjson = JSON.stringify(mergedB[i])
+            lastBucketJson[rk] = mjson // état cloud connu après push
+            if (JSON.stringify(remoteB[i]) !== mjson) rows.push({ key: rk, value: mergedB[i], updated_at: new Date().toISOString() })
+          }
+          if (rows.length) {
+            sb.from(TABLE).upsert(rows, { onConflict: 'key' })
+              .then(({ error }) => { if (error) console.warn('sync:chunks', error.message) })
+          }
+        } else if (JSON.stringify(merged) !== JSON.stringify(remote[key] ?? null)) {
+          sb.from(TABLE)
+            .upsert({ key, value: merged, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+            .then(({ error }) => { if (error) console.warn('sync:push', error.message) })
         }
-      } else if (JSON.stringify(merged) !== JSON.stringify(remote[key] ?? null)) {
-        sb.from(TABLE)
-          .upsert({ key, value: merged, updated_at: new Date().toISOString() }, { onConflict: 'key' })
-          .then(({ error }) => { if (error) console.warn('sync:push', error.message) })
+      } catch (e) {
+        console.warn('sync:key', key, e?.message || e)
       }
     }
   } catch (e) {

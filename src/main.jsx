@@ -31,7 +31,7 @@ function mount() {
 // les données des autres appareils s'affichent dès le lancement), mais sans
 // jamais bloquer plus de 3,5 s : hors-ligne ou réseau lent → on affiche le local
 // et la sync (qui ré-hydrate quand elle finit) rattrapera ensuite.
-const synced = syncFromSupabase().then(hydrate).catch(() => {})
+const synced = syncFromSupabase().then(hydrate).catch((e) => console.warn('sync:fatal', e?.message || e))
 Promise.race([synced, new Promise((r) => setTimeout(r, 3500))]).finally(mount)
 
 // PWA : installable + démarrage hors-ligne du shell (le SW n'intercepte jamais /api).
