@@ -22,6 +22,7 @@ create table if not exists pmu_perf (
   pere            text,               -- étalon (père) du cheval
   pere_norm       text,               -- père normalisé
   terrain         text,               -- état du terrain (galop) : pénétromètre/type de piste ; null en trot
+  corde           int,                -- place à la corde (placeCorde PMU) ; null si non communiquée
   primary key (date, r, c, num)
 );
 
@@ -29,6 +30,7 @@ create table if not exists pmu_perf (
 alter table pmu_perf add column if not exists pere      text;
 alter table pmu_perf add column if not exists pere_norm text;
 alter table pmu_perf add column if not exists terrain   text;
+alter table pmu_perf add column if not exists corde     int;
 
 -- Index de lecture par personne / cheval / étalon (requêtes des fiches & stats élevage).
 create index if not exists idx_pmu_perf_jockey     on pmu_perf (jockey_norm);

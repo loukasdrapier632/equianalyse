@@ -6,7 +6,9 @@
 -- Les familles de terrain DOIVENT rester alignées avec terrainFamily() côté front
 -- (src/services/stats.js) : l'ordre compte (« très souple » = terrain gras = lourd).
 
-create or replace function sire_terrain_stats(min_runs int default 30)
+drop function if exists sire_terrain_stats(int);
+drop function if exists sire_terrain_stats(int, text);
+create or replace function sire_terrain_stats(min_runs int default 30, fam text default null)
 returns table (
   pere     text,
   runs     bigint,
@@ -29,6 +31,10 @@ language sql stable as $$
       end as famille
     from pmu_perf
     where pere is not null and pere <> '' and rang is not null
+      -- L'état du terrain n'existe qu'au galop ; fam distingue plat vs obstacle.
+      and (fam is null
+        or (fam = 'plat'     and discipline = 'PLAT')
+        or (fam = 'obstacle' and discipline in ('HAIE', 'STEEPLECHASE', 'CROSS')))
   ),
   per_fam as (
     select pere, famille,
@@ -63,3 +69,5 @@ language sql stable as $$
   order by t.wins desc, taux desc
   limit 100;
 $$;
+
+grant execute on function sire_terrain_stats(int, text) to anon;

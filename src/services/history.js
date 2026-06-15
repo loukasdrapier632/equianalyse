@@ -130,6 +130,17 @@ export async function hippodromeDeepStats(hippodrome) {
   return { available: true, stats: data }
 }
 
+// Stats de corde d'un hippodrome calculées depuis l'index PMU (couvre tous les
+// hippodromes PMU, pas seulement ceux de TurfData). `fam` = 'plat' | 'obstacle' |
+// null. Nécessite supabase_corde_stats.sql ET un index re-crawlé avec la corde.
+export async function cordeStats(hippodrome, fam = 'plat') {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  if (!hippodrome) return { available: false, reason: 'hippodrome manquant' }
+  const { data, error } = await sb.rpc('corde_stats', { hippo: hippodrome, fam })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, ...data }
+}
+
 // Tendances de l'index : années disponibles, volume mensuel (24 mois), répartition
 // par discipline. Nécessite supabase_global_stats.sql.
 export async function indexTrends() {
@@ -172,9 +183,9 @@ export async function jockeyTrainerCombos(minRuns = 20) {
 // Via la RPC sire_terrain_stats (cf. supabase_sire_stats.sql). Renvoie des lignes
 // { pere, runs, wins, podiums, taux, terrains:{lourd|souple|bon|psf:{runs,podiums,wins}} }.
 // Vide tant que l'index n'a pas été (re-)crawlé avec pere/terrain.
-export async function sireTerrainStats(minRuns = 30) {
+export async function sireTerrainStats(minRuns = 30, fam = null) {
   if (!sb) return { available: false, reason: 'index PMU non configuré' }
-  const { data, error } = await sb.rpc('sire_terrain_stats', { min_runs: minRuns })
+  const { data, error } = await sb.rpc('sire_terrain_stats', { min_runs: minRuns, fam })
   if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
   return { available: true, rows: data || [] }
 }

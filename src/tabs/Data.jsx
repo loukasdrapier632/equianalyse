@@ -7,7 +7,7 @@ import { pct } from '../utils/format.js'
 import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
 import { Bars } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
-import { CordesExplorer } from '../components/CordesPanel.jsx'
+import { CordesExplorer, IndexCordesExplorer } from '../components/CordesPanel.jsx'
 import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats, jockeyTrainerCombos, sireTerrainStats } from '../services/history.js'
 
 export default function Data() {
@@ -22,6 +22,7 @@ export default function Data() {
       <SireTerrainStats />
       <HippodromeDeepStats />
       <CordesExplorer />
+      <IndexCordesExplorer />
     </div>
   )
 }
@@ -30,12 +31,15 @@ export default function Data() {
 // Performance des étalons par famille de terrain (galop) : « les fils de X aiment-ils
 // le lourd ? ». Via la RPC sire_terrain_stats. Le terrain n'existe qu'au galop.
 const TERRAINS = [['', 'Tous terrains'], ['lourd', 'Lourd / très souple'], ['souple', 'Souple'], ['bon', 'Bon / léger'], ['psf', 'PSF']]
+// Discipline (galop uniquement, car le terrain n'existe pas au trot).
+const SIRE_DISC = [['', 'Plat + obstacle'], ['plat', 'Plat'], ['obstacle', 'Obstacle']]
 
 function SireTerrainStats() {
   const [data, setData] = useState(null)
   const [fam, setFam] = useState('')
+  const [disc, setDisc] = useState('')
 
-  useEffect(() => { sireTerrainStats(30).then(setData) }, [])
+  useEffect(() => { setData(null); sireTerrainStats(30, disc || null).then(setData) }, [disc])
 
   if (!historyConfigured()) return null
   const setupNeeded = data && !data.available && data.needsSetup
@@ -54,10 +58,17 @@ function SireTerrainStats() {
       .slice(0, 30)
   })()
 
-  const controls = data?.available && (
-    <select className="input-sm" value={fam} onChange={(e) => setFam(e.target.value)}>
-      {TERRAINS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-    </select>
+  const controls = (
+    <div className="flex gap-2">
+      <select className="input-sm" value={disc} onChange={(e) => setDisc(e.target.value)}>
+        {SIRE_DISC.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+      {data?.available && (
+        <select className="input-sm" value={fam} onChange={(e) => setFam(e.target.value)}>
+          {TERRAINS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      )}
+    </div>
   )
 
   return (

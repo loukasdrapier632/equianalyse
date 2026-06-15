@@ -19,7 +19,8 @@ as $$
     select jockey, entraineur, cheval, rang,
            (date >= current_date - days) as recent
     from pmu_perf
-    where (fam is null
+    where pays = 'FRANCE'              -- courses françaises uniquement (pas l'étranger)
+      and (fam is null
         or (fam = 'plat'     and discipline = 'PLAT')
         or (fam = 'trot'     and discipline in ('ATTELE', 'MONTE'))
         or (fam = 'obstacle' and discipline in ('HAIE', 'STEEPLECHASE', 'CROSS')))
