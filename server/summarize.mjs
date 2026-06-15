@@ -125,7 +125,7 @@ if (!DRY && !sb) {
 
 const base = START ? fromJJ(START) : new Date()
 console.log(`Résumés IA — ${DRY ? 'DRY-RUN (aucune écriture)' : 'écriture Supabase'} — ${DAYS} jour(s) à partir du ${pmuDate(base)}`)
-let done = 0, skipped = 0, failed = 0, attempts = 0
+let done = 0, skippedRun = 0, skippedDb = 0, failed = 0, attempts = 0
 
 for (let i = 0; i < DAYS && attempts < MAX; i++) {
   const d = new Date(base); d.setDate(base.getDate() + i)
@@ -149,9 +149,9 @@ for (let i = 0; i < DAYS && attempts < MAX; i++) {
       if (attempts >= MAX) break
       // --upcoming : on saute les courses déjà courues (arrivée connue) pour ne
       // générer que des résumés d'AVANT-COURSE, prêts avant le départ.
-      if (UPCOMING && c.ordreArrivee?.length) { skipped++; continue }
+      if (UPCOMING && c.ordreArrivee?.length) { skippedRun++; continue }
       const k = `${r.numOfficiel}-${c.numOrdre}`
-      if (existing.has(k)) { skipped++; continue }
+      if (existing.has(k)) { skippedDb++; continue }
       attempts++
 
       let part
@@ -186,4 +186,4 @@ for (let i = 0; i < DAYS && attempts < MAX; i++) {
   }
 }
 
-console.log(`\n✅ Terminé : ${done} résumé(s) généré(s)${skipped ? `, ${skipped} déjà présent(s)` : ''}${failed ? `, ${failed} échec(s)` : ''}.`)
+console.log(`\n✅ Terminé : ${done} résumé(s) généré(s)${skippedDb ? `, ${skippedDb} déjà en base` : ''}${skippedRun ? `, ${skippedRun} déjà courue(s) ignorée(s)` : ''}${failed ? `, ${failed} échec(s)` : ''}.`)
