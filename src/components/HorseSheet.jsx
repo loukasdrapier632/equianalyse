@@ -1,12 +1,12 @@
 // Fiche cheval style Equidia : panneau identité vert à gauche, analyses à droite.
 // Identité + historique = données RÉELLES PMU (participants + performances-detaillees).
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { getParticipants, getPerformances, extractIdentity, extractHorseHistory, disciplineLabel, getFullPastRace, isGalop } from '../services/pmu.js'
 import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
 import { turfoStats, bzhCourse } from '../services/external.js'
-import { horseStats, radarProfile, preferredConditions, conditionVerdicts, classMove, reductionKmSeconds, fmtReductionKm, trotSpeedIndex } from '../services/stats.js'
+import { horseStats, radarProfile, preferredConditions, conditionVerdicts, classMove, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, aggregateStyle } from '../services/stats.js'
 import { euros, ordinal } from '../utils/format.js'
 import { useApp } from './AppContext.jsx'
 import { Section, Spinner, EmptyState, PosBadge, Badge, Casaque, PersonName } from './ui.jsx'
@@ -207,6 +207,9 @@ export default function HorseSheet({ nom, perfCtx }) {
           {/* Conditions : prédilection + verdict sur la course du jour */}
           <ConditionsPanel preferred={preferred} verdicts={verdicts} cls={cls} hasHistory={stats.courses >= 4} />
 
+          {/* Style de course (meneur/suiveur/finisseur) déduit des commentaires */}
+          <RunningStylePanel hist={hist} nom={nom} />
+
           {/* Historique réel */}
           <HistoryTable hist={hist} loading={loading} nom={nom} />
 
@@ -349,6 +352,121 @@ function ConditionsPanel({ preferred, verdicts, cls, hasHistory }) {
           <PrefRow label="Hippodrome" p={preferred.hippodrome} />
           {!hasHistory && <div className="text-[10px] text-muted">Échantillon limité — à confirmer sur plus de courses.</div>}
         </div>
+      )}
+    </Section>
+  )
+}
+
+// --- Style de course (meneur / suiveur / finisseur) ---------------------------
+// PMU n'expose aucune position de passage : le style se déduit du commentaire
+// d'après-course, qui n'est PAS dans le fetch perfs (1 requête/course passée via
+// getFullPastRace). On le calcule donc à la demande, avec barre de progression.
+const MAX_STYLE_RACES = 15 // borne le coût (requêtes throttlées 1/s côté PMU)
+const STYLE_UI = {
+  meneur: { icon: '🚀', label: 'Meneur', cls: 'bg-rose-50 text-rose-700', bar: 'bg-rose-400', desc: 'fait la course en tête / aux avant-postes' },
+  suiveur: { icon: '🎯', label: 'Suiveur', cls: 'bg-gold-soft text-gold-deep', bar: 'bg-gold', desc: 'évolue dans le peloton, au contact des leaders' },
+  finisseur: { icon: '🏁', label: 'Finisseur', cls: 'bg-green-soft text-green', bar: 'bg-green', desc: 'temporise à l’arrière puis revient fort' },
+}
+
+function RunningStylePanel({ hist, nom }) {
+  const [state, setState] = useState('idle') // idle | running | done
+  const [progress, setProgress] = useState({ done: 0, total: 0 })
+  const [result, setResult] = useState(null)
+  const deadRef = useRef(false)
+  useEffect(() => () => { deadRef.current = true }, [])
+  // Réinitialise quand on change de cheval (le composant est réutilisé).
+  useEffect(() => { setState('idle'); setResult(null); setProgress({ done: 0, total: 0 }) }, [nom])
+
+  const races = useMemo(() => (hist || []).filter((h) => h.iso).slice(0, MAX_STYLE_RACES), [hist])
+  if (!races.length) return null
+
+  const analyze = async () => {
+    deadRef.current = false
+    setState('running')
+    setProgress({ done: 0, total: races.length })
+    const comments = []
+    for (let i = 0; i < races.length; i++) {
+      if (deadRef.current) return
+      try {
+        const res = await getFullPastRace(races[i])
+        const c = res?.field?.find((f) => f.itsHim)?.commentaire
+        if (c) comments.push(c)
+      } catch { /* course introuvable : on l'ignore */ }
+      if (deadRef.current) return
+      setProgress({ done: i + 1, total: races.length })
+    }
+    setResult(aggregateStyle(comments))
+    setState('done')
+  }
+
+  return (
+    <Section
+      title="Style de course"
+      right={state === 'done' && result?.classified
+        ? <span className="text-xs text-muted">{result.classified} commentaire{result.classified > 1 ? 's' : ''} sur {progress.total} course{progress.total > 1 ? 's' : ''}</span>
+        : null}
+    >
+      {state === 'idle' && (
+        <div className="flex items-center gap-3 flex-wrap">
+          <button className="btn-green text-sm" onClick={analyze}>
+            🏇 Analyser le style ({races.length} course{races.length > 1 ? 's' : ''})
+          </button>
+          <span className="text-xs text-muted">
+            Déduit des commentaires d'après-course PMU · ~{races.length} s la 1re fois
+          </span>
+        </div>
+      )}
+
+      {state === 'running' && (
+        <div className="space-y-2">
+          <div className="text-sm text-muted">Lecture des commentaires… {progress.done}/{progress.total}</div>
+          <div className="h-2 rounded-full bg-page overflow-hidden">
+            <div className="h-full bg-green transition-all" style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} />
+          </div>
+        </div>
+      )}
+
+      {state === 'done' && result && (
+        result.classified === 0 ? (
+          <div className="text-sm text-muted">
+            Style indéterminé : les commentaires disponibles ne décrivent pas clairement la position en course.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              {result.mixed ? (
+                <span className="chip text-sm bg-page text-green-deep border border-line">🔄 Profil polyvalent</span>
+              ) : (
+                <span className={`chip text-sm ${STYLE_UI[result.dominant].cls}`}>
+                  {STYLE_UI[result.dominant].icon} {STYLE_UI[result.dominant].label}
+                </span>
+              )}
+              <span className="text-xs text-muted">
+                {result.mixed
+                  ? 'plusieurs styles à égalité'
+                  : STYLE_UI[result.dominant].desc}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {['meneur', 'suiveur', 'finisseur'].map((k) => {
+                const n = result.counts[k]
+                const w = result.classified ? (n / result.classified) * 100 : 0
+                return (
+                  <div key={k} className="flex items-center gap-2 text-sm">
+                    <span className="w-20 text-xs text-muted">{STYLE_UI[k].icon} {STYLE_UI[k].label}</span>
+                    <div className="flex-1 h-2.5 rounded-full bg-page overflow-hidden">
+                      <div className={`h-full ${STYLE_UI[k].bar}`} style={{ width: `${w}%` }} />
+                    </div>
+                    <span className="w-8 text-right text-xs text-muted">{n}</span>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="text-[10px] text-muted">
+              Style établi sur la position de départ décrite dans le commentaire de course (source Geny via PMU).
+            </div>
+          </div>
+        )
       )}
     </Section>
   )

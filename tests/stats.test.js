@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { computeDecharges, handicapWeightRanks } from '../src/services/pmu.js'
-import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed } from '../src/services/stats.js'
+import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle } from '../src/services/stats.js'
 
 describe('computeDecharges (déduction par offset poids/valeur)', () => {
   it('déduit la décharge depuis l’offset de référence de la course', () => {
@@ -201,5 +201,58 @@ describe('classMove (montée/descente de catégorie via allocation)', () => {
   it('renvoie null sans allocation exploitable', () => {
     expect(classMove(h, 0)).toBeNull()
     expect(classMove([{ position: 1 }], 10000)).toBeNull()
+  })
+})
+
+describe('runningStyle (style de course depuis le commentaire)', () => {
+  it('classe meneur sur position de tête / animateur', () => {
+    expect(runningStyle('Vite aux avant-postes en pleine piste, a très bien soutenu son effort')).toBe('meneur')
+    expect(runningStyle('Co animatrice côté corde, a été prise de vitesse à 300 mètres du but')).toBe('meneur')
+    expect(runningStyle('Revenue en tête à un tour du but après un relais, vite débordée')).toBe('meneur')
+    expect(runningStyle('A fait la course en tête de bout en bout')).toBe('meneur')
+  })
+
+  it('classe finisseur sur position arrière / patience', () => {
+    expect(runningStyle("Patiente à l'arrière du peloton, a accéléré fort en dehors à mi-parcours")).toBe('finisseur')
+    expect(runningStyle("Etait en queue du petit peloton quand elle s'est montrée fautive")).toBe('finisseur')
+  })
+
+  it('classe suiveur sur mi-peloton / au contact', () => {
+    expect(runningStyle('Vite pointée à mi-peloton, sans être couverte, a été dominée')).toBe('suiveur')
+    // « au contact des animatrices » = collé aux meneurs => suiveur, pas meneur
+    expect(runningStyle("Vite au contact des animatrices, en dehors, a tenté de suivre")).toBe('suiveur')
+  })
+
+  it('renvoie null si vide ou non concluant', () => {
+    expect(runningStyle('')).toBeNull()
+    expect(runningStyle(null)).toBeNull()
+    expect(runningStyle('A été déclarée non partante.')).toBeNull()
+  })
+})
+
+describe('aggregateStyle (style dominant sur un historique)', () => {
+  it('compte par catégorie et désigne le dominant', () => {
+    const r = aggregateStyle([
+      "Patiente à l'arrière du peloton, a bien fini",
+      'En queue, est revenue fort',
+      'Vite aux avant-postes',
+      'Vite pointée à mi-peloton',
+      'A été déclarée non partante.',
+    ])
+    expect(r.n).toBe(5)
+    expect(r.classified).toBe(4)
+    expect(r.counts).toEqual({ meneur: 1, suiveur: 1, finisseur: 2 })
+    expect(r.dominant).toBe('finisseur')
+    expect(r.mixed).toBe(false)
+  })
+
+  it('signale mixed en cas d’égalité en tête', () => {
+    const r = aggregateStyle(['Vite aux avant-postes', "Patiente à l'arrière du peloton"])
+    expect(r.mixed).toBe(true)
+  })
+
+  it('gère un lot vide', () => {
+    const r = aggregateStyle([])
+    expect(r).toEqual({ n: 0, classified: 0, counts: { meneur: 0, suiveur: 0, finisseur: 0 }, dominant: null, mixed: false })
   })
 })

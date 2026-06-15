@@ -349,6 +349,54 @@ export function unluckyRun(comment) {
   return { trouble, ranOn, negative, follow, reasons }
 }
 
+// --- Style de course (meneur / suiveur / finisseur) ---------------------------
+// Déduit le style de course depuis le commentaire d'après-course (source Geny).
+// PMU n'expose AUCUNE position de passage structurée : le seul signal de style
+// est le texte du commentaire, qui est ~chronologique et décrit d'abord la
+// position de DÉPART du cheval (« Vite aux avant-postes », « Patiente à l'arrière
+// du peloton », « Vite pointée à mi-peloton »). On classe sur cette 1re position.
+//
+// MILIEU est testé AVANT AVANT : « au contact des animatrices » = collé aux
+// meneurs (suiveur), pas meneur — sinon le mot « animat… » le ferait basculer
+// meneur à tort.
+const STYLE_AVANT_RE = /\ben t[êe]te\b|avant[- ]?poste|animat(?:eur|rice|rices|eurs)|de bout en bout|t[êe]te de course|pris(?:e)? la t[êe]te|fait la course en t[êe]te|impos[ée] (?:son|le) train|command(?:é|ait|e)\b/i
+const STYLE_MILIEU_RE = /mi[- ]?peloton|milieu de (?:peloton|bande)|dans le peloton|au sein du peloton|[àa] hauteur|au contact|bien plac[ée]|en bonne place|[ée]pous[ée] le train|dans le sillage|sage dans/i
+const STYLE_ARRIERE_RE = /[àa] l[' ]?arri[èe]re|en queue|queue d[eu]\s+\w+|\bdernie?r[es]?\b|patien(?:t|te|té|ce)|attentiste|temporis|en fin de peloton|dans les profondeurs|en retrait|peu press[ée]/i
+
+function classifyStyleText(str) {
+  const t = (str || '').toString()
+  if (STYLE_MILIEU_RE.test(t)) return 'suiveur'
+  if (STYLE_AVANT_RE.test(t)) return 'meneur'
+  if (STYLE_ARRIERE_RE.test(t)) return 'finisseur'
+  return null
+}
+
+// Renvoie 'meneur' | 'suiveur' | 'finisseur' | null pour UN commentaire.
+// On privilégie la 1re proposition (avant la première virgule) = position de
+// départ ; à défaut on scanne tout le texte.
+export function runningStyle(comment) {
+  const t = (comment || '').toString().trim()
+  if (!t) return null
+  const head = t.split(',')[0]
+  return classifyStyleText(head) || classifyStyleText(t)
+}
+
+// Agrège les styles d'un lot de commentaires (l'historique d'un cheval).
+// `dominant` = style le plus fréquent ; `mixed` si égalité en tête (polyvalent).
+export function aggregateStyle(comments) {
+  const counts = { meneur: 0, suiveur: 0, finisseur: 0 }
+  let classified = 0
+  for (const c of comments || []) {
+    const s = runningStyle(c)
+    if (s) { counts[s] += 1; classified += 1 }
+  }
+  const entries = Object.entries(counts).filter(([, n]) => n > 0)
+  entries.sort((a, b) => b[1] - a[1])
+  const dominant = entries.length ? entries[0][0] : null
+  const mixed = entries.length > 1 && entries[0][1] === entries[1][1]
+  return { n: (comments || []).length, classified, counts, dominant, mixed }
+}
+
 // --- Indice de vitesse / chronos ----------------------------------------------
 // Réduction kilométrique (trot/monté) normalisée en SECONDES/km. PMU la livre en
 // millisecondes en direct (~75800) et en centièmes dans l'historique (~7580).
