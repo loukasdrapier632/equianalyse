@@ -3,13 +3,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { getParticipants, getPerformances, extractIdentity, extractHorseHistory, disciplineLabel, getFullPastRace, isGalop } from '../services/pmu.js'
 import { deepHistory, historyConfigured } from '../services/history.js'
-import { getHorse, upsertHorse } from '../services/horsesDB.js'
+import { getHorse, upsertHorse, getDescendants } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
 import { turfoStats, bzhCourse } from '../services/external.js'
 import { horseStats, radarProfile, preferredConditions, conditionVerdicts, classMove, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, aggregateStyle } from '../services/stats.js'
 import { euros, ordinal } from '../utils/format.js'
 import { useApp } from './AppContext.jsx'
-import { Section, Spinner, EmptyState, PosBadge, Badge, Casaque, PersonName } from './ui.jsx'
+import { Section, Spinner, EmptyState, PosBadge, Badge, Casaque, PersonName, HorseName } from './ui.jsx'
 import { PositionsLine, Bars, ProfileRadar } from './charts.jsx'
 import DeepHistory from './DeepHistory.jsx'
 import PastRaceField from './PastRaceField.jsx'
@@ -65,7 +65,7 @@ function ctxFromKnownRace(mem) {
 }
 
 export default function HorseSheet({ nom, perfCtx }) {
-  const { pop } = useApp()
+  const { pop, openHorse } = useApp()
   const mem = getHorse(nom)
   // Priorité : contexte explicite (clic depuis une course) > course finie connue
   // (fiable pour l'historique) > dernier perfCtx mémorisé (peut être une course future).
@@ -184,9 +184,9 @@ export default function HorseSheet({ nom, perfCtx }) {
               <IdCell t="Éleveur" v={id.eleveur} />
               <IdCell t="Robe" v={id.robe} />
               <IdCell t="Race" v={id.race} />
-              <IdCell t="Père" v={id.pere} />
-              <IdCell t="Mère" v={id.mere} />
-              <IdCell t="Père de la mère" v={id.pereMere} wide />
+              <IdCell t="Père" v={pediLink(id.pere, openHorse)} />
+              <IdCell t="Mère" v={pediLink(id.mere, openHorse)} />
+              <IdCell t="Père de la mère" v={pediLink(id.pereMere, openHorse)} wide />
               <IdCell t="Gains totaux" v={id.gainsCarriere != null ? euros(id.gainsCarriere) : '—'} gold />
               <IdCell t="Pays d'entraînement" v={id.paysEntrainement || id.pays} />
             </dl>
@@ -203,6 +203,9 @@ export default function HorseSheet({ nom, perfCtx }) {
               <Kpi label="Gains carrière" value={id?.gainsCarriere != null ? euros(id.gainsCarriere) : '—'} />
             </div>
           </Section>
+
+          {/* Descendance connue (chevaux dont celui-ci est un parent) */}
+          <DescendanceSection nom={nom} openHorse={openHorse} />
 
           {/* Conditions : prédilection + verdict sur la course du jour */}
           <ConditionsPanel preferred={preferred} verdicts={verdicts} cls={cls} hasHistory={stats.courses >= 4} />
@@ -266,6 +269,43 @@ export default function HorseSheet({ nom, perfCtx }) {
 
 function sexeLabel(s) {
   return { M: 'Mâle', H: 'Hongre', F: 'Femelle', MALES: 'Mâle', HONGRES: 'Hongre', FEMELLES: 'Femelle' }[s] || s || '—'
+}
+
+// Valeur de pedigree cliquable : ouvre la fiche du parent si le nom est réel.
+function pediLink(nom, openHorse) {
+  if (!nom || nom === '—') return '—'
+  return <HorseName nom={nom} onClick={() => openHorse(nom)} />
+}
+
+// Descendance : chevaux connus de la base dont celui-ci est un parent.
+// Les chevaux suivis sont remontés en tête. Masqué si aucune descendance connue.
+function DescendanceSection({ nom, openHorse }) {
+  const [, force] = useState(0)
+  useEffect(() => onWatchlistChange(() => force((x) => x + 1)), [])
+  const list = useMemo(
+    () => getDescendants(nom).sort((a, b) => (isFollowed(b.nom) ? 1 : 0) - (isFollowed(a.nom) ? 1 : 0)),
+    [nom]
+  )
+  if (!list.length) return null
+  const nbSuivis = list.filter((d) => isFollowed(d.nom)).length
+  return (
+    <Section title="🌱 Descendance" right={
+      <Badge className="bg-green-soft text-green">
+        {list.length} connu{list.length > 1 ? 's' : ''}{nbSuivis ? ` · ${nbSuivis} suivi${nbSuivis > 1 ? 's' : ''}` : ''}
+      </Badge>
+    }>
+      <div className="flex flex-wrap gap-2">
+        {list.map((d) => (
+          <div key={d.nom} className="rounded-md border border-line bg-page px-3 py-2 flex items-center gap-2 text-sm">
+            <HorseName nom={d.nom} onClick={() => openHorse(d.nom)} />
+            <span className="text-muted text-xs">
+              {d.relation}{d.dernierePosition ? ` · dern. ${ordinal(d.dernierePosition)}` : ''}
+            </span>
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
 }
 
 function IdCell({ t, v, gold, mono, wide }) {

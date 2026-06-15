@@ -82,6 +82,25 @@ export function indexResult(parts, arrivee, ctx) {
   persist()
 }
 
+// Chevaux connus dont CE cheval est un parent (généalogie inversée), déduits des
+// pedigrees réels PMU déjà indexés (mem.identity.pere / mere / pereMere).
+export function getDescendants(nom) {
+  const target = (nom || '').toUpperCase().trim()
+  if (!target) return []
+  const norm = (s) => (s || '').toUpperCase().trim()
+  const out = []
+  for (const e of Object.values(db)) {
+    const id = e.identity
+    if (!id) continue
+    let relation = null
+    if (norm(id.pere) === target) relation = 'père'
+    else if (norm(id.mere) === target) relation = 'mère'
+    else if (norm(id.pereMere) === target) relation = 'père de la mère'
+    if (relation) out.push({ ...e, relation })
+  }
+  return out
+}
+
 // Recherche par préfixe/contenu pour l'autocomplétion.
 export function searchHorses(q, limit = 12) {
   const needle = (q || '').toUpperCase().trim()
