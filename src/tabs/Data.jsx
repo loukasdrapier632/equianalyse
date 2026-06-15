@@ -7,7 +7,7 @@ import { pct } from '../utils/format.js'
 import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
 import { Bars } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
-import { CordesExplorer, IndexCordesExplorer } from '../components/CordesPanel.jsx'
+import { CordesExplorer } from '../components/CordesPanel.jsx'
 import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats, jockeyTrainerCombos, sireTerrainStats } from '../services/history.js'
 
 export default function Data() {
@@ -22,7 +22,6 @@ export default function Data() {
       <SireTerrainStats />
       <HippodromeDeepStats />
       <CordesExplorer />
-      <IndexCordesExplorer />
     </div>
   )
 }

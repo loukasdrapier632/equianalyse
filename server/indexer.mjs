@@ -73,7 +73,6 @@ async function rowsForDate(d) {
           num: p.numPmu ?? p.numero, cheval, cheval_norm: normName(cheval),
           jockey, jockey_norm: normName(jockey), entraineur, entraineur_norm: normName(entraineur),
           pere, pere_norm: normName(pere), terrain,
-          corde: typeof p.placeCorde === 'number' && p.placeCorde > 0 ? p.placeCorde : null,
           rang: typeof p.ordreArrivee === 'number' ? p.ordreArrivee : null,
           cote, nb_partants: nb,
         })
@@ -97,7 +96,6 @@ const today = new Date()
 console.log(`Indexeur PMU — ${DRY ? 'DRY-RUN (aucune écriture)' : 'écriture Supabase'} — ${DAYS} jour(s)`)
 let totalRows = 0, totalDays = 0
 const sample = {}
-const warnedCols = new Set() // colonnes absentes déjà signalées (anti-spam log)
 
 for (let i = 0; i < DAYS; i++) {
   const d = new Date(today); d.setDate(today.getDate() - i)
@@ -107,20 +105,7 @@ for (let i = 0; i < DAYS; i++) {
 
   if (sb) {
     for (let k = 0; k < rows.length; k += 500) {
-      let batch = rows.slice(k, k + 500)
-      let { error } = await sb.from(TABLE).upsert(batch, { onConflict: 'date,r,c,num' })
-      // Tolérance : colonne pas encore créée (ex. `corde` avant l'ALTER TABLE) →
-      // on retire la colonne fautive et on réessaie, plutôt que de tout perdre.
-      // supabase-js valide sur son cache de schéma : message « Could not find the
-      // 'corde' column … in the schema cache » (code PGRST204), ou SQL 42703.
-      while (error && /column/i.test(error.message)) {
-        const m = error.message.match(/find the '(\w+)' column/i) || error.message.match(/column "?(?:\w+\.)?(\w+)"? does not exist/i)
-        const col = m?.[1]
-        if (!col || !(col in batch[0])) break
-        if (!warnedCols.has(col)) { console.error(`  ⚠️ colonne « ${col} » absente en base — ignorée (lance le SQL de schéma pour l'activer)`); warnedCols.add(col) }
-        batch = batch.map(({ [col]: _drop, ...rest }) => rest)
-        ;({ error } = await sb.from(TABLE).upsert(batch, { onConflict: 'date,r,c,num' }))
-      }
+      const { error } = await sb.from(TABLE).upsert(rows.slice(k, k + 500), { onConflict: 'date,r,c,num' })
       if (error) console.error(`  ⚠️ upsert ${iso(d)}:`, error.message)
     }
   }
