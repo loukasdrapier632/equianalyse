@@ -19,13 +19,68 @@ export function loadUser(key, fallback) {
   }
 }
 
+// Stores trop volumineux pour tenir dans UNE ligne jsonb (l'upsert anon échoue
+// silencieusement) → répartis en N « buckets » côté cloud sous les clés "key#i".
+// horsesDB (mémoire de recherche) en fait partie : c'est ce qui empêchait sa sync.
+const CHUNKED = { horsesDB: 32 }
+
+// Hash stable d'une clé d'entrée (nom de cheval) → bucket déterministe.
+const strHash = (s) => { let h = 0; for (let i = 0; i < String(s).length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0; return Math.abs(h) }
+
+// Répartit un objet { entrée: valeur } en n buckets.
+export function bucketize(obj, n) {
+  const buckets = Array.from({ length: n }, () => ({}))
+  for (const k of Object.keys(obj || {})) buckets[strHash(k) % n][k] = obj[k]
+  return buckets
+}
+
+const lastBucketJson = {} // { "horsesDB#3": "<json poussé>" } — n'envoie que ce qui change
+const pendingChunk = {}   // { horsesDB: valeurLaPlusRécente }
+const flushTimers = {}
+
+function flushChunks(key) {
+  const value = pendingChunk[key]
+  if (!sb || value === undefined) return
+  const n = CHUNKED[key]
+  const buckets = bucketize(value, n)
+  const rows = []
+  for (let i = 0; i < n; i++) {
+    const rk = `${key}#${i}`
+    const json = JSON.stringify(buckets[i])
+    if (lastBucketJson[rk] === json) continue // bucket inchangé → pas de push
+    lastBucketJson[rk] = json
+    rows.push({ key: rk, value: buckets[i], updated_at: new Date().toISOString() })
+  }
+  if (rows.length) {
+    sb.from(TABLE).upsert(rows, { onConflict: 'key' })
+      .then(({ error }) => { if (error) console.warn('storage:chunks', error.message) })
+  }
+}
+
+// Débounce : navigation = beaucoup d'écritures horsesDB ; on regroupe (4 s) et on
+// ne pousse que les buckets modifiés (souvent 1 seul). Flush aussi à la fermeture.
+function scheduleChunkFlush(key, value) {
+  pendingChunk[key] = value
+  clearTimeout(flushTimers[key])
+  flushTimers[key] = setTimeout(() => flushChunks(key), 4000)
+}
+
+if (typeof window !== 'undefined') {
+  const flushAll = () => { for (const key of Object.keys(pendingChunk)) { clearTimeout(flushTimers[key]); flushChunks(key) } }
+  window.addEventListener('pagehide', flushAll)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushAll() })
+}
+
 export function saveUser(key, value) {
   try {
     localStorage.setItem(PREFIX + key, JSON.stringify(value))
   } catch (e) {
     console.error('storage:local', e)
   }
-  if (sb) {
+  if (!sb) return
+  if (CHUNKED[key]) {
+    scheduleChunkFlush(key, value)
+  } else {
     sb.from(TABLE)
       .upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key' })
       .then(({ error }) => { if (error) console.error('storage:supabase', error.message) })
@@ -86,15 +141,43 @@ export async function syncFromSupabase() {
   try {
     const { data, error } = await sb.from(TABLE).select('key, value')
     if (error) { console.warn('sync:supabase', error.message); return }
-    const remote = new Map((data ?? []).map((r) => [r.key, r.value]))
-    const keys = new Set([...KEYS, ...remote.keys()])
+    // Réassemble : les lignes "key#i" (buckets) sont recomposées en un seul objet
+    // sous la clé de base ; les autres clés restent telles quelles.
+    const remote = {}
+    for (const row of data ?? []) {
+      const h = row.key.indexOf('#')
+      if (h >= 0) {
+        const base = row.key.slice(0, h)
+        remote[base] = Object.assign(remote[base] || {}, row.value || {})
+      } else if (CHUNKED[row.key]) {
+        remote[row.key] = Object.assign(remote[row.key] || {}, row.value || {}) // ancienne ligne unique éventuelle
+      } else {
+        remote[row.key] = row.value
+      }
+    }
+    const keys = new Set([...KEYS, ...Object.keys(remote)])
     for (const key of keys) {
-      const merged = mergeValue(readLocal(key), remote.get(key))
+      const merged = mergeValue(readLocal(key), remote[key])
       if (merged === undefined) continue
-      const mergedStr = JSON.stringify(merged)
-      try { localStorage.setItem(PREFIX + key, mergedStr) } catch {}
-      // Repousse vers le cloud seulement si la fusion change le distant.
-      if (mergedStr !== JSON.stringify(remote.get(key) ?? null)) {
+      try { localStorage.setItem(PREFIX + key, JSON.stringify(merged)) } catch {}
+
+      if (CHUNKED[key]) {
+        // Pousse les buckets dont le contenu fusionné diffère du distant.
+        const n = CHUNKED[key]
+        const remoteB = bucketize(remote[key] || {}, n)
+        const mergedB = bucketize(merged || {}, n)
+        const rows = []
+        for (let i = 0; i < n; i++) {
+          const rk = `${key}#${i}`
+          const mjson = JSON.stringify(mergedB[i])
+          lastBucketJson[rk] = mjson // état cloud connu après push
+          if (JSON.stringify(remoteB[i]) !== mjson) rows.push({ key: rk, value: mergedB[i], updated_at: new Date().toISOString() })
+        }
+        if (rows.length) {
+          sb.from(TABLE).upsert(rows, { onConflict: 'key' })
+            .then(({ error }) => { if (error) console.warn('sync:chunks', error.message) })
+        }
+      } else if (JSON.stringify(merged) !== JSON.stringify(remote[key] ?? null)) {
         sb.from(TABLE)
           .upsert({ key, value: merged, updated_at: new Date().toISOString() }, { onConflict: 'key' })
           .then(({ error }) => { if (error) console.warn('sync:push', error.message) })
@@ -111,26 +194,4 @@ export function exportAll() {
     if (k.startsWith(PREFIX)) out[k.slice(PREFIX.length)] = JSON.parse(localStorage.getItem(k))
   }
   return out
-}
-
-// Importe une sauvegarde (objet { clé: valeur }) en la FUSIONNANT avec l'existant
-// local (mergeValue : rien n'est écrasé/perdu) puis en repoussant vers Supabase.
-// Sert de filet de sécurité fiable quand la sync cloud échoue sur un gros store
-// (ex. horsesDB) : export sur un appareil → import sur l'autre. Renvoie le nb de
-// clés importées. NB : recharger la page ensuite pour ré-hydrater les services.
-export function importAll(data) {
-  if (!data || typeof data !== 'object') return 0
-  let n = 0
-  for (const [key, value] of Object.entries(data)) {
-    if (value === undefined) continue
-    const merged = mergeValue(readLocal(key), value)
-    try { localStorage.setItem(PREFIX + key, JSON.stringify(merged)) } catch (e) { console.error('import:local', e) }
-    if (sb) {
-      sb.from(TABLE)
-        .upsert({ key, value: merged, updated_at: new Date().toISOString() }, { onConflict: 'key' })
-        .then(({ error }) => { if (error) console.warn('import:push', error.message) })
-    }
-    n++
-  }
-  return n
 }

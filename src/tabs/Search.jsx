@@ -1,10 +1,9 @@
 // Recherche : autocomplétion sur la base mémorielle locale (chevaux réels
 // déjà croisés via PMU) + annuaire Geny des jockeys et entraîneurs.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { searchHorses, horseCount, onDbChange } from '../services/horsesDB.js'
 import { isFollowed } from '../services/watchlist.js'
 import { genySearch } from '../services/external.js'
-import { exportAll, importAll } from '../services/storage.js'
 import { useApp } from '../components/AppContext.jsx'
 import { EmptyState, Spinner } from '../components/ui.jsx'
 
@@ -32,7 +31,6 @@ export default function Search() {
           🧠 {count.toLocaleString('fr-FR')} {count > 1 ? 'chevaux' : 'cheval'} en mémoire — la base s'enrichit automatiquement
           à chaque course consultée (données réelles PMU).
         </div>
-        <BackupControls />
       </div>
 
       {q.length >= 2 && (
@@ -62,52 +60,6 @@ export default function Search() {
       {q.length < 2 && count === 0 && (
         <EmptyState icon="🧠" title="La mémoire est vide" hint="Ouvrez l'onglet Aujourd'hui : les partants seront automatiquement indexés." />
       )}
-    </div>
-  )
-}
-
-// Sauvegarde / restauration de TOUTES les données perso (suivis, mémoire de
-// recherche, journal, notations, papier…) dans un fichier JSON. Filet de sécurité
-// fiable quand la sync cloud échoue (gros store horsesDB) : Exporter sur l'appareil
-// qui a les données → transférer le fichier → Importer sur l'autre (fusion, sans perte).
-function BackupControls() {
-  const fileRef = useRef(null)
-  const [msg, setMsg] = useState(null)
-
-  const doExport = () => {
-    const data = exportAll()
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `equianalyse-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-  }
-
-  const doImport = (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = '' // permet de réimporter le même fichier
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      try {
-        const n = importAll(JSON.parse(reader.result))
-        setMsg(`✅ ${n} ensemble(s) importé(s). Rechargement…`)
-        setTimeout(() => location.reload(), 1200)
-      } catch {
-        setMsg('❌ Fichier invalide (JSON attendu).')
-      }
-    }
-    reader.readAsText(file)
-  }
-
-  return (
-    <div className="mt-3 pt-3 border-t border-line flex items-center gap-2 flex-wrap">
-      <span className="text-[11px] text-muted mr-1">Sauvegarde / transfert d'appareil :</span>
-      <button onClick={doExport} className="chip bg-green-soft text-green hover:bg-green hover:text-white text-xs">⬇️ Exporter</button>
-      <button onClick={() => fileRef.current?.click()} className="chip bg-page text-ink border border-line hover:bg-green-soft text-xs">⬆️ Importer</button>
-      <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={doImport} />
-      {msg && <span className="text-[11px] text-muted">{msg}</span>}
     </div>
   )
 }

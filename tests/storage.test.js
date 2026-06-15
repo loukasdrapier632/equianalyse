@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mergeValue } from '../src/services/storage.js'
+import { mergeValue, bucketize } from '../src/services/storage.js'
 
 describe('mergeValue — réconciliation PC <-> iPhone', () => {
   it('appareil vide ne perd pas les données du cloud (local absent → distant)', () => {
@@ -44,5 +44,31 @@ describe('mergeValue — réconciliation PC <-> iPhone', () => {
     const merged = mergeValue(local, remote)
     expect(merged).toHaveLength(1)
     expect(merged[0].status).toBe('won')
+  })
+})
+
+describe('bucketize — découpage horsesDB pour la sync cloud', () => {
+  // Réassemble des buckets comme le fait syncFromSupabase.
+  const reassemble = (buckets) => Object.assign({}, ...buckets)
+
+  it('répartit puis réassemble sans perte (round-trip)', () => {
+    const db = {}
+    for (let i = 0; i < 200; i++) db[`CHEVAL ${i}`] = { nom: `CHEVAL ${i}`, derniereVue: '2026-06-15' }
+    const buckets = bucketize(db, 32)
+    expect(buckets).toHaveLength(32)
+    expect(reassemble(buckets)).toEqual(db)
+  })
+
+  it('place une même clé toujours dans le même bucket (déterministe)', () => {
+    const a = bucketize({ 'TORNADE BLEUE': 1, 'KER': 2 }, 32)
+    const b = bucketize({ 'TORNADE BLEUE': 9, 'AUTRE': 3 }, 32)
+    const idxA = a.findIndex((bk) => 'TORNADE BLEUE' in bk)
+    const idxB = b.findIndex((bk) => 'TORNADE BLEUE' in bk)
+    expect(idxA).toBe(idxB)
+  })
+
+  it('gère un objet vide', () => {
+    expect(bucketize({}, 8)).toHaveLength(8)
+    expect(reassemble(bucketize({}, 8))).toEqual({})
   })
 })
