@@ -4,7 +4,7 @@
 // transformer le prono prévu en pari fictif réglé automatiquement. 100 % réel.
 import { useEffect, useState } from 'react'
 import { getProgramme, flattenProgramme, getParticipants, normParticipant, lbl, disciplineLabel } from '../services/pmu.js'
-import { isoToPmu, hhmm, raceStatus } from '../utils/dates.js'
+import { isoToPmu, hhmm, raceStatus, frDate } from '../utils/dates.js'
 import { cote as fmtCote, euros, metres } from '../utils/format.js'
 import { BET_DEFS, addBet } from '../services/journal.js'
 import { getPaper, setPaper, deletePaper, onPapierChange, papersForDate, paperFilled } from '../services/papier.js'
@@ -20,6 +20,7 @@ export default function Papier() {
   const [prog, setProg] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [recap, setRecap] = useState(null) // réunion dont on affiche le récap
   const [, bump] = useState(0)
 
   useEffect(() => onPapierChange(() => bump((x) => x + 1)), [])
@@ -37,6 +38,11 @@ export default function Papier() {
   const { reunions } = prog ? flattenProgramme(prog) : { reunions: [] }
   const dayPapers = papersForDate(pmuDate).filter(paperFilled)
   const stakePlanned = dayPapers.reduce((s, p) => s + (Number(p.stake) || 0), 0)
+
+  if (recap) {
+    const reunion = reunions.find((r) => r.numOfficiel === recap)
+    if (reunion) return <ReunionRecap reunion={reunion} pmuDate={pmuDate} iso={iso} onBack={() => setRecap(null)} />
+  }
 
   return (
     <div className="space-y-4">
@@ -61,12 +67,20 @@ export default function Papier() {
 
       {reunions.map((r) => {
         const hippo = lbl(r.hippodrome) || '—'
+        const filledCount = (r.courses || []).filter((c) => paperFilled(getPaper(pmuDate, r.numOfficiel, c.numOrdre))).length
         return (
           <div key={r.numOfficiel} className="card overflow-hidden">
-            <div className="banner-green px-4 py-2.5 flex items-baseline gap-3">
+            <div className="banner-green px-4 py-2.5 flex items-center gap-3">
               <span className="heading text-lg font-semibold">R{r.numOfficiel}</span>
               <span className="heading text-lg">{hippo}</span>
-              <span className="text-white/70 text-xs ml-auto">{lbl(r.pays)}</span>
+              <span className="text-white/70 text-xs">{lbl(r.pays)}</span>
+              <button
+                onClick={() => setRecap(r.numOfficiel)}
+                className="chip ml-auto border border-white/30 text-white hover:bg-white/10"
+                title="Voir le récapitulatif de mes pronos pour cette réunion"
+              >
+                📋 Récap{filledCount > 0 ? ` · ${filledCount}` : ''}
+              </button>
             </div>
             <ul className="divide-y divide-line">
               {(r.courses || []).map((c) => (
@@ -103,13 +117,21 @@ function CoursePaper({ pmuDate, R, C, hippo, c }) {
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = (patch) => setPaper(pmuDate, R, C, { hippodrome: hippo, libelle: c.libelle, ...patch })
+  // Mémorise aussi le nom des chevaux choisis → le récap reste lisible sans
+  // recharger les partants.
+  const namesFor = (nums) => {
+    const names = { ...(paper.names || {}) }
+    if (parts) for (const n of nums) { const nm = parts.find((p) => p.num === n)?.nom; if (nm) names[n] = nm }
+    return names
+  }
   const togglePick = (num) => {
-    save({ picks: picks.includes(num) ? picks.filter((n) => n !== num) : [...picks, num] })
+    const next = picks.includes(num) ? picks.filter((n) => n !== num) : [...picks, num]
+    save({ picks: next, names: namesFor(next) })
     setAdded(false)
   }
   const setManual = (str) => {
     const nums = [...new Set(str.split(/[^0-9]+/).filter(Boolean).map(Number))]
-    save({ picks: nums }); setAdded(false)
+    save({ picks: nums, names: namesFor(nums) }); setAdded(false)
   }
 
   const nameOf = (num) => parts?.find((p) => p.num === num)?.nom || `N°${num}`
@@ -244,6 +266,85 @@ function CoursePaper({ pmuDate, R, C, hippo, c }) {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+// Page récapitulative d'une réunion : toutes mes courses pronostiquées, en lecture
+// claire (sélection, pari prévu, mise, confiance, commentaire) + totaux. Imprimable.
+function ReunionRecap({ reunion, pmuDate, iso, onBack }) {
+  const hippo = lbl(reunion.hippodrome) || '—'
+  const items = (reunion.courses || [])
+    .map((c) => ({ c, paper: getPaper(pmuDate, reunion.numOfficiel, c.numOrdre) }))
+    .filter((x) => paperFilled(x.paper))
+
+  const totalStake = items.reduce((s, x) => s + (Number(x.paper.stake) || 0), 0)
+  const confVals = items.map((x) => x.paper.confidence).filter((v) => v > 0)
+  const avgConf = confVals.length ? confVals.reduce((s, v) => s + v, 0) / confVals.length : null
+
+  return (
+    <div className="space-y-4">
+      <div className="card overflow-hidden">
+        <div className="banner-green px-4 py-3">
+          <div className="flex items-center gap-3 flex-wrap">
+            <button onClick={onBack} className="chip border border-white/30 text-white hover:bg-white/10">← Papier</button>
+            <span className="heading text-lg font-semibold">R{reunion.numOfficiel}</span>
+            <span className="heading text-lg">{hippo}</span>
+            <button onClick={() => window.print()} className="chip ml-auto border border-white/30 text-white hover:bg-white/10" title="Imprimer / PDF">🖨️ Imprimer</button>
+          </div>
+          <div className="mt-1 text-sm text-white/85 capitalize">{frDate(new Date(iso))}</div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 p-3">
+          <Kpi label="Courses jouées" value={`${items.length}/${(reunion.courses || []).length}`} />
+          <Kpi label="Mise prévue" value={euros(totalStake)} gold />
+          <Kpi label="Confiance moy." value={avgConf != null ? `${avgConf.toFixed(1)}★` : '—'} />
+        </div>
+      </div>
+
+      {!items.length ? (
+        <EmptyState icon="📝" title="Aucun prono sur cette réunion" hint="Reviens au Papier et renseigne au moins une course." />
+      ) : (
+        items.map(({ c, paper }) => {
+          const picks = paper.picks || []
+          return (
+            <div key={c.numOrdre} className="card p-4">
+              <div className="flex items-baseline gap-2 flex-wrap mb-2">
+                <span className="heading text-green font-semibold">C{c.numOrdre}</span>
+                <span className="font-semibold text-sm flex-1 min-w-0 truncate">{c.libelle}</span>
+                <span className="text-xs text-muted">{disciplineLabel(c.discipline)} · {metres(c.distance)} · {hhmm(c.heureDepart)}</span>
+              </div>
+
+              {picks.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {picks.map((num, i) => (
+                    <span key={num} className="chip bg-green-soft text-green text-xs">
+                      <span className="text-muted">{i + 1}.</span> <b>{num}</b>{paper.names?.[num] ? ` ${paper.names[num]}` : ''}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                {paper.betType && <span className="chip bg-gold-soft text-gold-deep">{paper.betType}</span>}
+                {(Number(paper.stake) || 0) > 0 && <span className="chip bg-page text-ink">Mise {euros(Number(paper.stake))}</span>}
+                {paper.confidence > 0 && <Stars value={paper.confidence} size="text-sm" />}
+              </div>
+
+              {paper.comment && <p className="text-sm text-muted mt-2 whitespace-pre-line">« {paper.comment} »</p>}
+            </div>
+          )
+        })
+      )}
+    </div>
+  )
+}
+
+function Kpi({ label, value, gold }) {
+  return (
+    <div className="rounded bg-page px-2 py-2 text-center">
+      <div className={`font-bold text-lg ${gold ? 'gold-text' : 'text-green-deep'}`}>{value}</div>
+      <div className="text-[10px] text-muted uppercase">{label}</div>
     </div>
   )
 }
