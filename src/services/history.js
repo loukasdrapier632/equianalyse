@@ -149,6 +149,16 @@ export async function seasonStats(year = null, fam = null) {
   return { available: true, stats: data }
 }
 
+// Tendances « hot/cold » : qui sur-/sous-performe sur les `days` derniers jours
+// (réussite récente vs réussite de référence). `fam` = 'plat' | 'trot' | 'obstacle'
+// | null. Nécessite supabase_form_trends.sql ET un index rafraîchi quotidiennement.
+export async function formTrends(days = 30, fam = null) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const { data, error } = await sb.rpc('form_trends', { days, fam })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, trends: data }
+}
+
 // Combos Jockey × Entraîneur les plus victorieux (tout l'index). Nécessite
 // supabase_global_stats.sql.
 export async function jockeyTrainerCombos(minRuns = 20) {

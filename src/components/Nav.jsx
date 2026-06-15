@@ -11,7 +11,9 @@ const TABS = [
   ['aujourdhui', "Aujourd'hui", '📅'],
   ['recherche', 'Recherche', '🔍'],
   ['hommeschevaux', 'Homme/Chevaux', '👤'],
+  ['quinte', 'Quinté+', '➕'],
   ['baisses', 'Baisses', '📉'],
+  ['tendances', 'Tendances', '🔥'],
   ['analyseia', 'Analyse IA', '🤖'],
   ['fiabilite', 'Fiabilité', '🎯'],
   ['media', 'Média', '📰'],
@@ -21,7 +23,7 @@ const TABS = [
   ['data', 'Data', '📊'],
 ]
 // Onglets mis en avant dans le tiroir mobile (le reste va sous « Plus »).
-const PRIMARY = ['aujourdhui', 'baisses', 'analyseia', 'media']
+const PRIMARY = ['aujourdhui', 'quinte', 'baisses', 'tendances', 'analyseia']
 
 export default function Nav() {
   const { tab, setTab, watchlistOpen, setWatchlistOpen, alertsOpen, setAlertsOpen } = useApp()

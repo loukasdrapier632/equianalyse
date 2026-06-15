@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseEcart, parseArrivee, lbl, extractIdentity, normParticipant, normRaceReport, extractHorseHistory } from '../src/services/pmu.js'
+import { parseEcart, parseArrivee, lbl, extractIdentity, normParticipant, normRaceReport, extractHorseHistory, isQuinteCourse, findQuinteCourse } from '../src/services/pmu.js'
 import { musiqueScore, terrainFamily, terrainAffinity, isAffinityStrong } from '../src/services/stats.js'
 import { eloRank, confidenceScore } from '../src/services/score.js'
 
@@ -28,6 +28,22 @@ describe('lbl (piège objets PMU)', () => {
     expect(lbl({ libelleCourt: 'BORELY', libelleLong: 'MARSEILLE BORELY' })).toBe('BORELY')
     expect(lbl('Vincennes')).toBe('Vincennes')
     expect(lbl(null)).toBe('')
+  })
+})
+
+describe('détection Quinté+', () => {
+  const quinte = { R: 1, C: 2, paris: [{ codePari: 'E_SIMPLE_GAGNANT' }, { codePari: 'E_QUINTE_PLUS' }] }
+  const couple = { R: 1, C: 1, paris: [{ typePari: 'COUPLE_GAGNANT' }] }
+  it('repère la course qui propose le Quinté+', () => {
+    expect(isQuinteCourse(quinte)).toBe(true)
+    expect(isQuinteCourse(couple)).toBe(false)
+    expect(isQuinteCourse({})).toBe(false)
+    expect(isQuinteCourse(null)).toBe(false)
+  })
+  it('trouve la course Quinté+ dans le programme aplati, sinon null', () => {
+    expect(findQuinteCourse([couple, quinte])?.C).toBe(2)
+    expect(findQuinteCourse([couple])).toBe(null)
+    expect(findQuinteCourse([])).toBe(null)
   })
 })
 

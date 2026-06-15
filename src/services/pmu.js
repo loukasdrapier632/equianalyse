@@ -124,6 +124,17 @@ export function flattenProgramme(prog) {
   return { reunions, courses }
 }
 
+// Vrai si la course propose le pari Quinté+ (champ paris[].codePari/typePari).
+// Une seule course du programme PMU porte le Quinté+ chaque jour.
+export function isQuinteCourse(course) {
+  return (course?.paris || []).some((p) => /QUINTE/.test(p?.codePari || p?.typePari || ''))
+}
+
+// LA course Quinté+ du jour parmi les courses aplaties (flattenProgramme), ou null.
+export function findQuinteCourse(courses) {
+  return (courses || []).find(isQuinteCourse) || null
+}
+
 // Météo RÉELLE PMU (niveau réunion : prévision du bulletin de course).
 export function normMeteo(m) {
   if (!m) return null
