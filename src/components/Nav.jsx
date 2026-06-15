@@ -10,6 +10,7 @@ const TABS = [
   ['hommeschevaux', 'Homme/Chevaux'],
   ['baisses', 'Baisses'],
   ['analyseia', 'Analyse IA'],
+  ['fiabilite', 'Fiabilité'],
   ['media', 'Média'],
   ['journal', 'Journal'],
   ['archives', 'Archives'],

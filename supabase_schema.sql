@@ -19,13 +19,22 @@ create table if not exists pmu_perf (
   rang            int,                -- place d'arrivée (null = non placé/non partant)
   cote            numeric,
   nb_partants     int,
+  pere            text,               -- étalon (père) du cheval
+  pere_norm       text,               -- père normalisé
+  terrain         text,               -- état du terrain (galop) : pénétromètre/type de piste ; null en trot
   primary key (date, r, c, num)
 );
 
--- Index de lecture par personne / cheval (requêtes des fiches).
+-- Colonnes ajoutées après coup (bases déjà créées) : idempotent.
+alter table pmu_perf add column if not exists pere      text;
+alter table pmu_perf add column if not exists pere_norm text;
+alter table pmu_perf add column if not exists terrain   text;
+
+-- Index de lecture par personne / cheval / étalon (requêtes des fiches & stats élevage).
 create index if not exists idx_pmu_perf_jockey     on pmu_perf (jockey_norm);
 create index if not exists idx_pmu_perf_entraineur on pmu_perf (entraineur_norm);
 create index if not exists idx_pmu_perf_cheval     on pmu_perf (cheval_norm);
+create index if not exists idx_pmu_perf_pere       on pmu_perf (pere_norm);
 
 -- Lecture publique via la clé anon (l'app n'affiche que des résultats publics PMU) ;
 -- l'écriture passe par la clé service_role de l'indexeur (qui contourne la RLS).

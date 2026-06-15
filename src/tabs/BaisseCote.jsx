@@ -3,9 +3,9 @@
 // direct (baisse = argent qui arrive). Suivi en direct : la baisse est mesurée
 // depuis le 1er relevé observé par l'app, pas depuis la cote du matin.
 // On ne relève que la course sélectionnée (léger pour PMU). Zéro donnée inventée.
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getProgramme, flattenProgramme, getParticipants, normParticipant, lbl, disciplineLabel } from '../services/pmu.js'
-import { recordOdds, oddsMovement } from '../services/odds.js'
+import { recordOdds, oddsTrend } from '../services/odds.js'
 import { toPmuDate, hhmm, raceStatus } from '../utils/dates.js'
 import { cote as fmtCote, metres } from '../utils/format.js'
 import { useApp } from '../components/AppContext.jsx'
@@ -89,44 +89,53 @@ function CourseDrops({ pmuDate, course, onBack }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState(null)
   const [at, setAt] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const aliveRef = useRef(true)
+
+  const load = useCallback(async () => {
+    setRefreshing(true)
+    try {
+      const data = await getParticipants(pmuDate, R, C, { fresh: true })
+      if (!aliveRef.current) return
+      if (!data?.participants) { setError('Partants indisponibles.'); return }
+      const parts = data.participants.map(normParticipant)
+      recordOdds(pmuDate, R, C, parts) // accumule l'historique réel pour le suivi en direct
+      const built = parts.map((p) => {
+        const mv = p.cote == null ? null : oddsTrend(pmuDate, R, C, p.num, p.cote)
+        const baisse = mv?.direction === 'down' ? Math.round(mv.dropPct * 1000) / 10 : 0
+        const hausse = mv?.direction === 'up' ? Math.round(mv.pct * 1000) / 10 : 0
+        return { p, mv, baisse, hausse, steam: !!mv?.steam }
+      })
+      // Tri : non-partants en bas ; steam d'abord (argent informé), puis plus grosse
+      // baisse, puis cote croissante.
+      built.sort((a, b) => {
+        if (a.p.nonPartant !== b.p.nonPartant) return a.p.nonPartant ? 1 : -1
+        if (a.steam !== b.steam) return a.steam ? -1 : 1
+        if (b.baisse !== a.baisse) return b.baisse - a.baisse
+        return (a.p.cote ?? 999) - (b.p.cote ?? 999)
+      })
+      if (!aliveRef.current) return
+      setRows(built)
+      setError(null)
+      setAt(Date.now())
+    } catch (e) {
+      if (aliveRef.current) setError('Erreur PMU : ' + e.message)
+    } finally {
+      if (aliveRef.current) setRefreshing(false)
+    }
+  }, [pmuDate, R, C])
 
   useEffect(() => {
-    let dead = false
-    async function load() {
-      try {
-        const data = await getParticipants(pmuDate, R, C, { fresh: true })
-        if (dead || !data?.participants) { if (!data) setError('Partants indisponibles.'); return }
-        const parts = data.participants.map(normParticipant)
-        recordOdds(pmuDate, R, C, parts) // accumule l'historique réel pour le suivi en direct
-        const built = parts.map((p) => {
-          const mv = p.cote == null ? null : oddsMovement(pmuDate, R, C, p.num, p.cote)
-          const baisse = mv?.direction === 'down' ? Math.round((-mv.delta / mv.from) * 1000) / 10 : 0
-          const hausse = mv?.direction === 'up' ? Math.round((mv.delta / mv.from) * 1000) / 10 : 0
-          return { p, mv, baisse, hausse }
-        })
-        // Tri : non-partants en bas ; sinon plus grosse baisse d'abord, puis cote croissante.
-        built.sort((a, b) => {
-          if (a.p.nonPartant !== b.p.nonPartant) return a.p.nonPartant ? 1 : -1
-          if (b.baisse !== a.baisse) return b.baisse - a.baisse
-          return (a.p.cote ?? 999) - (b.p.cote ?? 999)
-        })
-        if (dead) return
-        setRows(built)
-        setError(null)
-        setAt(Date.now())
-      } catch (e) {
-        if (!dead) setError('Erreur PMU : ' + e.message)
-      }
-    }
+    aliveRef.current = true
     load()
     // Rafraîchit tant que la course n'est pas terminée.
     const t = setInterval(() => { if (raceStatus(course.heure, false) !== 'terminee') load() }, 2 * 60e3)
-    return () => { dead = true; clearInterval(t) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pmuDate, R, C])
+    return () => { aliveRef.current = false; clearInterval(t) }
+  }, [load, course.heure])
 
   const status = raceStatus(course.heure, false)
   const nbBaisses = (rows || []).filter((r) => r.baisse > 0).length
+  const nbSteam = (rows || []).filter((r) => r.steam).length
 
   return (
     <div className="space-y-4">
@@ -137,6 +146,14 @@ function CourseDrops({ pmuDate, course, onBack }) {
             <span className="heading text-lg font-semibold">R{R}C{C}</span>
             <span className="heading text-lg">{course.hippodrome}</span>
             <StatusChip status={status} />
+            <button
+              onClick={() => load()}
+              disabled={refreshing}
+              className="chip ml-auto border border-white/30 text-white hover:bg-white/10 disabled:opacity-60"
+              title="Relever les cotes maintenant"
+            >
+              {refreshing ? '⏳ Maj…' : '🔄 Actualiser'}
+            </button>
           </div>
           <div className="mt-1 text-sm text-white/85">
             {course.libelle} · {disciplineLabel(course.discipline)} · {metres(course.distance)} · départ {hhmm(course.heure)}
@@ -150,7 +167,7 @@ function CourseDrops({ pmuDate, course, onBack }) {
           <>
             <div className="px-4 pt-3 text-xs text-muted">
               {nbBaisses > 0
-                ? `${nbBaisses} cheval(aux) en baisse · maj ${hhmm(at)}`
+                ? `${nbBaisses} cheval(aux) en baisse${nbSteam > 0 ? ` · 🔥 ${nbSteam} steam` : ''} · maj ${hhmm(at)}`
                 : `Aucune baisse observée pour l'instant · maj ${hhmm(at)} (le suivi démarre dès l'ouverture, les baisses apparaissent au fil des relevés)`}
             </div>
             <div className="overflow-x-auto">
@@ -165,10 +182,14 @@ function CourseDrops({ pmuDate, course, onBack }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ p, mv, baisse, hausse }) => (
-                    <tr key={p.num} className={`${p.nonPartant ? 'opacity-40 line-through' : ''} hover:bg-green-soft/40`}>
+                  {rows.map(({ p, mv, baisse, hausse, steam }) => (
+                    <tr key={p.num} className={`${p.nonPartant ? 'opacity-40 line-through' : ''} ${steam ? 'bg-gold-soft/40' : ''} hover:bg-green-soft/40`}>
                       <td className="td">
-                        {baisse > 0 ? (
+                        {steam ? (
+                          <span className="chip font-bold bg-gold text-ink" title={`Baisse rapide (argent informé)${mv?.spanMin != null ? ` · sur ~${mv.spanMin} min` : ''}`}>
+                            🔥 Steam −{baisse}%{mv?.moving && ' ●'}
+                          </span>
+                        ) : baisse > 0 ? (
                           <span className={`chip font-semibold ${baisse >= 25 ? 'bg-green text-white' : 'bg-green-soft text-green'}`}>
                             ▼ {baisse}%{mv?.moving && ' ●'}
                           </span>
@@ -203,8 +224,9 @@ function CourseDrops({ pmuDate, course, onBack }) {
         )}
       </div>
       <p className="text-xs text-muted">
-        ● = cote encore en mouvement (&lt; 10 min). La baisse est mesurée depuis le 1er relevé observé par l'app sur
-        cette course (suivi en direct), pas depuis la cote du matin.
+        🔥 <b>Steam</b> = baisse forte et rapide (chute ≥ 12 % d'un coup ou ≥ 20 % en moins de 20 min) — signe d'argent
+        informé, à distinguer d'une dérive lente. ● = cote encore en mouvement (&lt; 10 min). La baisse est mesurée
+        depuis le 1er relevé observé par l'app sur cette course (suivi en direct), pas depuis la cote du matin.
       </p>
     </div>
   )

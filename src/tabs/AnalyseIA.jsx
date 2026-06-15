@@ -4,11 +4,11 @@
 // qui répond depuis les vraies données de la course (aucun LLM, aucun coût API).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { bzhCourse, bzhCached } from '../services/external.js'
-import { getProgramme, flattenProgramme, getParticipants, normParticipant, getPerformances, extractHorseHistory } from '../services/pmu.js'
+import { getProgramme, flattenProgramme } from '../services/pmu.js'
+import { buildCourseModel } from '../services/courseModel.js'
 import { toPmuDate, hhmm } from '../utils/dates.js'
 import { cote as fmtCote, pct } from '../utils/format.js'
-import { musiqueScore } from '../services/stats.js'
-import { confidenceScore, scoreBadge, eloRank } from '../services/score.js'
+import { scoreBadge, eloRank } from '../services/score.js'
 import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
 import { FormScatter } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
@@ -52,33 +52,6 @@ export default function AnalyseIA() {
       <EloRanking pmuDate={pmuDate} />
     </div>
   )
-}
-
-// --- Modèle d'analyse d'une course (réutilisé par la vue croisée ET l'assistant) ---
-// Croise PMU (cote, musique, historique) + ELO/IA turf.bzh en un score de confiance.
-async function buildCourseModel(pmuDate, course) {
-  const [pData, perfData, bzhData] = await Promise.all([
-    getParticipants(pmuDate, course.R, course.C),
-    getPerformances(pmuDate, course.R, course.C),
-    bzhCourse(pmuDate, course.R, course.C),
-  ])
-  const parts = (pData?.participants || []).map(normParticipant).filter((p) => !p.nonPartant)
-  const allCotes = parts.filter((p) => p.cote != null).map((p) => p.cote)
-  const elos = bzhData?.available ? bzhData.horses : null
-  const rows = parts.map((p) => {
-    const history = perfData ? extractHorseHistory(perfData, p.nom) : null
-    const e = elos?.find((h) => h.num === p.num)
-    const eloNorm = e && elos ? eloRank(e.eloCheval, elos.map((h) => h.eloCheval)) : null
-    return {
-      ...p,
-      forme: musiqueScore(p.musique),
-      elo: e?.eloCheval ?? null,
-      eloNorm,
-      noteIA: e?.noteIA ?? null,
-      score: confidenceScore(p, { history, allCotes, elo: eloNorm }),
-    }
-  }).sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
-  return { rows, bzh: bzhData }
 }
 
 // --- Vue croisée : score de confiance EquiAnalyse (PMU + ELO BZH) -----------------

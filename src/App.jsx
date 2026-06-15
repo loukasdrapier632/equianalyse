@@ -20,12 +20,13 @@ const Search = lazy(load.recherche)
 const HommeChevaux = lazy(load.hommeschevaux)
 const BaisseCote = lazy(load.baisses)
 const AnalyseIA = lazy(load.analyseia)
+const Fiabilite = lazy(load.fiabilite)
 const Media = lazy(load.media)
 const Journal = lazy(load.journal)
 const Archives = lazy(load.archives)
 const Data = lazy(load.data)
 
-const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, analyseia: AnalyseIA, media: Media, journal: Journal, archives: Archives, data: Data }
+const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, analyseia: AnalyseIA, fiabilite: Fiabilite, media: Media, journal: Journal, archives: Archives, data: Data }
 
 function Main() {
   const { tab, stack } = useApp()

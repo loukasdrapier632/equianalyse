@@ -58,16 +58,21 @@ async function rowsForDate(d) {
       let part
       try { part = await pmuGet(`${date}/R${r.numOfficiel}/C${c.numOrdre}/participants`) } catch { continue }
       const nb = (part.participants || []).length
+      // État du terrain (galop) : déjà présent dans l'objet course du programme
+      // (pénétromètre/type de piste) → zéro requête supplémentaire. Trot = null.
+      const terrain = c.penetrometre?.intitule || c.typePiste || null
       for (const p of part.participants || []) {
         const jockey = p.driver || p.jockey || ''
         const entraineur = p.entraineur || ''
         const cheval = p.nom || ''
+        const pere = p.nomPere || ''
         const cote = p.dernierRapportDirect?.rapport ?? p.dernierRapportReference?.rapport ?? null
         rows.push({
           date: iso(d), r: r.numOfficiel, c: c.numOrdre,
           hippodrome, pays, discipline: c.discipline || '', distance: c.distance ?? null,
           num: p.numPmu ?? p.numero, cheval, cheval_norm: normName(cheval),
           jockey, jockey_norm: normName(jockey), entraineur, entraineur_norm: normName(entraineur),
+          pere, pere_norm: normName(pere), terrain,
           rang: typeof p.ordreArrivee === 'number' ? p.ordreArrivee : null,
           cote, nb_partants: nb,
         })

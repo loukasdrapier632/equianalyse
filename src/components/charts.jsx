@@ -93,6 +93,38 @@ export function ProfileRadar({ data }) {
   )
 }
 
+// Courbe de calibration : x = proba prédite (Score normalisé), y = taux de
+// gagnants réellement observé. La diagonale pointillée = calibration parfaite ;
+// un point au-dessus = score trop prudent, en-dessous = trop optimiste. La taille
+// du point reflète l'échantillon. data = [{ predicted, observed, count }] (0..1).
+export function CalibrationChart({ data }) {
+  const pts = data.map((d) => ({ x: d.predicted * 100, y: d.observed * 100, count: d.count }))
+  const diag = [{ x: 0, y: 0 }, { x: 100, y: 100 }]
+  return (
+    <ResponsiveContainer width="100%" height={260}>
+      <ScatterChart margin={{ top: 8, right: 16, left: -6, bottom: 4 }}>
+        <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
+        <XAxis type="number" dataKey="x" domain={[0, 100]} tick={{ fontSize: 10, fill: MUTED }} tickFormatter={(v) => v + '%'} label={{ value: 'Probabilité prédite', position: 'insideBottom', offset: -2, fontSize: 11, fill: MUTED }} />
+        <YAxis type="number" dataKey="y" domain={[0, 100]} tick={{ fontSize: 10, fill: MUTED }} tickFormatter={(v) => v + '%'} label={{ value: 'Gagnants observés', angle: -90, position: 'insideLeft', fontSize: 11, fill: MUTED }} />
+        <ZAxis dataKey="count" range={[50, 340]} name="échantillon" />
+        <Tooltip
+          contentStyle={tooltipStyle}
+          cursor={{ strokeDasharray: '3 3' }}
+          content={({ payload }) =>
+            payload?.length && payload[0].payload.count != null ? (
+              <div style={tooltipStyle} className="px-2 py-1 text-xs">
+                prédit <b>{Math.round(payload[0].payload.x)} %</b> · observé <b>{Math.round(payload[0].payload.y)} %</b>
+                <br />{payload[0].payload.count} partants
+              </div>
+            ) : null}
+        />
+        <Scatter data={diag} line={{ stroke: MUTED, strokeWidth: 1, strokeDasharray: '5 5' }} shape={() => null} isAnimationActive={false} />
+        <Scatter data={pts} fill={GREEN} />
+      </ScatterChart>
+    </ResponsiveContainer>
+  )
+}
+
 export function FormScatter({ data, xLabel = 'Cote PMU' }) {
   return (
     <ResponsiveContainer width="100%" height={260}>

@@ -158,6 +158,17 @@ export async function jockeyTrainerCombos(minRuns = 20) {
   return { available: true, rows: data || [] }
 }
 
+// Performance des étalons (pères) par famille de terrain, sur tout l'index PMU.
+// Via la RPC sire_terrain_stats (cf. supabase_sire_stats.sql). Renvoie des lignes
+// { pere, runs, wins, podiums, taux, terrains:{lourd|souple|bon|psf:{runs,podiums,wins}} }.
+// Vide tant que l'index n'a pas été (re-)crawlé avec pere/terrain.
+export async function sireTerrainStats(minRuns = 30) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const { data, error } = await sb.rpc('sire_terrain_stats', { min_runs: minRuns })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, rows: data || [] }
+}
+
 // Vue/fonction absente (SQL pas encore exécuté) → on invite à lancer le setup plutôt
 // que d'afficher une erreur brute. Codes PostgREST : PGRST202 (fonction), PGRST205
 // (table/vue) ; le code SQL 42P01 = relation inexistante.

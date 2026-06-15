@@ -62,3 +62,39 @@ export function oddsMovement(pmuDate, R, C, num, currentCote) {
     moving: Date.now() - lastChange < 10 * 60e3,
   }
 }
+
+// Analyse fine d'un mouvement de cote : distingue le « steam » (baisse FORTE et
+// RAPIDE = argent informé) de la dérive lente, et mesure la vitesse. Fonction
+// PURE (testable) : `hist` = relevés chronologiques [{ts, cote}], `currentCote` =
+// cote actuelle, `now` injectable pour les tests. Renvoie null si pas de mouvement.
+export function classifyOddsTrend(hist, currentCote, now = Date.now()) {
+  if (!hist || hist.length < 2 || currentCote == null) return null
+  const first = hist[0].cote
+  const delta = Math.round((currentCote - first) * 10) / 10
+  if (delta === 0) return null
+  const direction = delta < 0 ? 'down' : 'up' // baisse = cheval joué
+  const pct = (currentCote - first) / first // < 0 = baisse
+  const dropPct = direction === 'down' ? -pct : 0 // ampleur de baisse, > 0
+  const lastChange = hist[hist.length - 1].ts
+  const spanMin = (lastChange - hist[0].ts) / 60000
+  // Plus forte baisse RELATIVE observée sur un seul pas court (≤ 8 min) : la
+  // signature d'un steam (l'argent tombe d'un coup, pas en biberonnant).
+  let steamStep = 0
+  for (let i = 1; i < hist.length; i++) {
+    const drop = (hist[i - 1].cote - hist[i].cote) / hist[i - 1].cote // > 0 = baisse
+    const dtMin = Math.max(0.5, (hist[i].ts - hist[i - 1].ts) / 60000)
+    if (drop > 0 && dtMin <= 8 && drop > steamStep) steamStep = drop
+  }
+  // Steam = un pas rapide ≥ 12 %, OU une baisse globale ≥ 20 % concentrée (≤ 20 min).
+  const steam = direction === 'down' && (steamStep >= 0.12 || (dropPct >= 0.20 && spanMin > 0 && spanMin <= 20))
+  return {
+    from: first, delta, direction, pct, dropPct, steamStep, steam,
+    spanMin: Math.round(spanMin * 10) / 10,
+    moving: now - lastChange < 10 * 60e3,
+  }
+}
+
+// Wrapper sur l'historique en cache pour une course/partant donné.
+export function oddsTrend(pmuDate, R, C, num, currentCote) {
+  return classifyOddsTrend(snaps[key(pmuDate, R, C)]?.nums?.[num] || [], currentCote)
+}

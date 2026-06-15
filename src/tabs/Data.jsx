@@ -8,7 +8,7 @@ import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
 import { Bars } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
 import { CordesExplorer } from '../components/CordesPanel.jsx'
-import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats, jockeyTrainerCombos } from '../services/history.js'
+import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats, jockeyTrainerCombos, sireTerrainStats } from '../services/history.js'
 
 export default function Data() {
   return (
@@ -19,9 +19,91 @@ export default function Data() {
       </div>
       <GlobalStats />
       <JockeyTrainerCombos />
+      <SireTerrainStats />
       <HippodromeDeepStats />
       <CordesExplorer />
     </div>
+  )
+}
+
+// --- Élevage × terrain (index PMU complet) ------------------------------------
+// Performance des étalons par famille de terrain (galop) : « les fils de X aiment-ils
+// le lourd ? ». Via la RPC sire_terrain_stats. Le terrain n'existe qu'au galop.
+const TERRAINS = [['', 'Tous terrains'], ['lourd', 'Lourd / très souple'], ['souple', 'Souple'], ['bon', 'Bon / léger'], ['psf', 'PSF']]
+
+function SireTerrainStats() {
+  const [data, setData] = useState(null)
+  const [fam, setFam] = useState('')
+
+  useEffect(() => { sireTerrainStats(30).then(setData) }, [])
+
+  if (!historyConfigured()) return null
+  const setupNeeded = data && !data.available && data.needsSetup
+
+  // Lignes : filtrées + triées selon la famille choisie (sur le rendement de podium
+  // de cette famille, avec un minimum de sorties), sinon par victoires globales.
+  const rows = (() => {
+    if (!data?.available) return null
+    const all = data.rows || []
+    if (!fam) return all.slice(0, 30)
+    return all
+      .map((r) => ({ ...r, f: r.terrains?.[fam] }))
+      .filter((r) => r.f && r.f.runs >= 8)
+      .map((r) => ({ ...r, fTaux: r.f.podiums / r.f.runs }))
+      .sort((a, b) => b.fTaux - a.fTaux || b.f.runs - a.f.runs)
+      .slice(0, 30)
+  })()
+
+  const controls = data?.available && (
+    <select className="input-sm" value={fam} onChange={(e) => setFam(e.target.value)}>
+      {TERRAINS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </select>
+  )
+
+  return (
+    <Section title="🧬 Élevage × terrain — étalons" right={controls}>
+      <p className="text-xs text-muted mb-3">
+        Rendement des étalons selon l'état du terrain (galop uniquement), sur tout l'index PMU. Choisis un terrain pour
+        voir « les fils de quels pères s'y plaisent ». 100 % données réelles.
+      </p>
+      {setupNeeded ? (
+        <EmptyState icon="🛠️" title="Index à préparer" hint="Exécute supabase_sire_stats.sql dans Supabase, puis relance l'indexeur (le terrain et le père doivent être crawlés)." />
+      ) : !data ? (
+        <Spinner label="Agrégation des étalons…" />
+      ) : !rows?.length ? (
+        <EmptyState icon="📡" title="Pas de données élevage/terrain" hint="Relance l'indexeur (re-crawl) pour peupler les colonnes père & terrain : node --env-file=.env server/indexer.mjs --days 365." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <th className="th">Étalon</th>
+                <th className="th">Courses</th>
+                <th className="th">% victoire</th>
+                <th className="th hidden sm:table-cell">Podiums</th>
+                {fam && <th className="th">Sur ce terrain</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.pere} className="hover:bg-green-soft/40">
+                  <td className="td font-semibold">{r.pere}</td>
+                  <td className="td text-sm text-muted">{r.runs}</td>
+                  <td className="td text-sm gold-text font-semibold">{pct(r.taux)}</td>
+                  <td className="td hidden sm:table-cell text-sm text-muted">{r.podiums}</td>
+                  {fam && (
+                    <td className="td text-sm">
+                      <span className="font-semibold text-green">{pct(r.f.podiums / r.f.runs)} placé</span>
+                      <span className="text-muted"> · {r.f.runs} crs ({r.f.wins} V.)</span>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
   )
 }
 

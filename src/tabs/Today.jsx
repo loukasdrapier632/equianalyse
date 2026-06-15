@@ -9,6 +9,7 @@ import { useApp } from '../components/AppContext.jsx'
 import { Spinner, ErrorBanner, StatusChip, EmptyState } from '../components/ui.jsx'
 import { getRating } from '../services/ratings.js'
 import { CourseCordesInner } from '../components/CordesPanel.jsx'
+import FranceMap from '../components/FranceMap.jsx'
 
 export default function Today() {
   const [dayOffset, setDayOffset] = useState(0) // 0 = aujourd'hui, +N = jours suivants
@@ -20,7 +21,8 @@ export default function Today() {
   // l'onglet ou qu'on change de jour déjà consulté.
   const [prog, setProg] = useState(() => peekProgramme(pmuDate))
   const [error, setError] = useState(null)
-  const [view, setView] = useState('reunions') // 'reunions' | 'courses'
+  const [view, setView] = useState('reunions') // 'reunions' | 'courses' | 'carte'
+  const [focusR, setFocusR] = useState(null) // réunion à ouvrir (depuis la carte)
 
   useEffect(() => {
     let dead = false
@@ -53,6 +55,7 @@ export default function Today() {
         <div className="flex gap-2">
           <ViewPill active={view === 'reunions'} onClick={() => setView('reunions')} label="Réunions" count={reunions.length} />
           <ViewPill active={view === 'courses'} onClick={() => setView('courses')} label="Courses" count={courses.length} />
+          <ViewPill active={view === 'carte'} onClick={() => setView('carte')} label="Carte" />
         </div>
       </div>
 
@@ -65,9 +68,20 @@ export default function Today() {
       )}
 
       {prog && reunions.length > 0 && view === 'reunions' &&
-        reunions.map((r, i) => <ReunionBlock key={r.numOfficiel} reunion={r} pmuDate={pmuDate} defaultOpen={i === 0} />)}
+        reunions.map((r, i) => (
+          <ReunionBlock
+            key={`${r.numOfficiel}-${focusR ?? ''}`}
+            reunion={r}
+            pmuDate={pmuDate}
+            defaultOpen={focusR != null ? r.numOfficiel === focusR : i === 0}
+          />
+        ))}
 
       {prog && reunions.length > 0 && view === 'courses' && <CoursesByTime courses={coursesByTime} pmuDate={pmuDate} />}
+
+      {prog && reunions.length > 0 && view === 'carte' && (
+        <FranceMap reunions={reunions} onSelect={(num) => { setFocusR(num); setView('reunions') }} />
+      )}
     </div>
   )
 }
@@ -107,7 +121,7 @@ function ViewPill({ active, onClick, label, count }) {
       onClick={onClick}
       className={`chip text-sm transition ${active ? 'bg-green text-white' : 'bg-page text-muted border border-line hover:bg-green-soft'}`}
     >
-      {label}<span className="ml-1.5 opacity-70">{count}</span>
+      {label}{count != null && <span className="ml-1.5 opacity-70">{count}</span>}
     </button>
   )
 }
