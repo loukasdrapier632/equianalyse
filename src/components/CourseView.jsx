@@ -14,7 +14,7 @@ import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/o
 import { evaluateOdds } from '../services/alerts.js'
 import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
-import { bzhCourse, equidiaNotes, trackingReport } from '../services/external.js'
+import { bzhCourse, equidiaNotes, trackingReport, trackingData } from '../services/external.js'
 import { useApp } from './AppContext.jsx'
 import { Spinner, ErrorBanner, HorseName, FollowStar, PosBadge, StatusChip, Casaque, PersonName, Section, Badge } from './ui.jsx'
 import { OddsSparkline } from './charts.jsx'
@@ -65,6 +65,7 @@ export default function CourseView({ course }) {
   const [report, setReport] = useState(null)
   const [detail, setDetail] = useState(null) // détail course PMU brut (conditions, allocation…)
   const [tracking, setTracking] = useState(null) // rapport tracking FG : {available, url}
+  const [secs, setSecs] = useState(null) // sectionnels McLloyd parsés : {runners, closers}
   const [eq, setEq] = useState(null) // notes Avant course Equidia : {notes:{num:{...}}, presentation}
   const [soloJockeys, setSoloJockeys] = useState(null) // jockeys montant 1 SEULE fois sur la réunion
 
@@ -156,6 +157,7 @@ export default function CourseView({ course }) {
         const fini = cd.arriveeDefinitive || cd.isArriveeDefinitive || (cd.ordreArrivee?.length > 0)
         if (code && galop && fini) {
           trackingReport(pmuDate, code, C).then((t) => { if (!dead && t.available) setTracking(t) })
+          trackingData(pmuDate, code, C).then((t) => { if (!dead && t?.available) setSecs(t) })
         }
       }).catch(() => {})
     })
@@ -337,6 +339,8 @@ export default function CourseView({ course }) {
           </button>
         </div>
       </div>
+
+      {secs?.available && <Sectionnels data={secs} openHorse={openHorse} />}
 
       <HippodromeStats hippodrome={course.hippodrome} distance={course.distance} />
 
@@ -882,6 +886,73 @@ function OddsTrend({ ctx, num, direction }) {
 // Panneau unifié « Stats hippodrome » : classement des cordes (TurfData) +
 // meilleurs jockeys/entraîneurs sur la piste (index PMU Supabase, si alimenté).
 // Masqué entièrement si ni cordes ni index n'ont quoi que ce soit à montrer.
+// Sectionnels McLloyd parsés (France Galop) : vitesse de fin (dernier 600m) par
+// cheval + flag « à racheter » (a fini bien plus fort que ne dit son rang). Trié
+// par rang d'arrivée. La pointe de vitesse de fin la plus rapide est mise en avant.
+function Sectionnels({ data, openHorse }) {
+  const runners = (data.runners || []).filter((r) => !r.np)
+  if (!runners.length) return null
+  const closers = runners.filter((r) => r.closer)
+  const bestD600 = Math.min(...runners.filter((r) => r.derniers600mSec != null).map((r) => r.derniers600mSec))
+  const ordered = [...runners].sort((a, b) => (a.rang ?? 99) - (b.rang ?? 99))
+  const fmtD600 = (s) => (s == null ? '—' : `${s.toFixed(2)}s`)
+
+  return (
+    <Section title="⏱️ Sectionnels McLloyd — vitesse de fin">
+      <p className="text-xs text-muted mb-3">
+        Données de tracking officielles France Galop. Le <b>dernier 600m</b> mesure la vitesse de fin : plus il est court,
+        plus le cheval a fini fort. <span className="text-green-deep font-semibold">⭐ À racheter</span> = a fini parmi
+        les plus rapides mais a été battu (finisseur lancé trop tard / enfermé). 100 % données réelles.
+      </p>
+
+      {closers.length > 0 && (
+        <div className="mb-3 rounded-lg bg-green-soft/50 border border-green/30 px-3 py-2 text-sm">
+          <span className="font-semibold text-green-deep">⭐ À racheter : </span>
+          {closers.map((r, i) => (
+            <span key={r.num}>
+              {i > 0 && ', '}
+              <b>{r.cheval}</b> ({r.rang}<sup>e</sup>, fin n°{r.finishSpeedRank})
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className="th">Arr.</th>
+              <th className="th">Cheval</th>
+              <th className="th" title="Vitesse maximale atteinte">V. max</th>
+              <th className="th" title="Temps sur les 600 derniers mètres (vitesse de fin)">Dern. 600m</th>
+              <th className="th hidden sm:table-cell" title="Classement sur la vitesse de fin">Rg. fin</th>
+              <th className="th hidden md:table-cell" title="Distance parcourue vs le 1er (négatif = a pris la corde / moins de terrain)">Parcouru</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ordered.map((r) => (
+              <tr key={r.num} className={`hover:bg-green-soft/40 ${r.closer ? 'bg-green-soft/40' : ''}`}>
+                <td className="td text-muted">{r.rang ?? '—'}</td>
+                <td className="td">
+                  <span className="inline-flex items-center gap-1.5">
+                    <HorseName nom={r.cheval} onClick={() => openHorse(r.cheval)} className="font-semibold uppercase tracking-tight" />
+                    {r.closer && <Badge className="bg-green text-white">⭐ à racheter</Badge>}
+                    {r.topSpeed && <Badge className="bg-gold text-ink">⚡ pointe</Badge>}
+                  </span>
+                </td>
+                <td className="td text-muted">{r.vitesseMax != null ? `${r.vitesseMax} km/h` : '—'}</td>
+                <td className={`td font-semibold ${r.derniers600mSec === bestD600 ? 'gold-text' : ''}`}>{fmtD600(r.derniers600mSec)}</td>
+                <td className="td hidden sm:table-cell text-muted">{r.finishSpeedRank ? `${r.finishSpeedRank}e` : '—'}</td>
+                <td className="td hidden md:table-cell text-muted">{r.parcouruVs1er != null ? r.parcouruVs1er.toFixed(2) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  )
+}
+
 function HippodromeStats({ hippodrome, distance }) {
   const [cordesAvail, setCordesAvail] = useState(undefined) // undefined = en cours
   const [idx, setIdx] = useState(null)

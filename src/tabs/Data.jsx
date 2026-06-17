@@ -8,7 +8,7 @@ import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
 import { Bars } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
 import { CordesExplorer } from '../components/CordesPanel.jsx'
-import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats, jockeyTrainerCombos, sireTerrainStats } from '../services/history.js'
+import { listHippodromes, hippodromeDeepStats, historyConfigured, indexTrends, seasonStats, jockeyTrainerCombos, sireTerrainStats, sireDistanceStats } from '../services/history.js'
 
 export default function Data() {
   return (
@@ -20,6 +20,7 @@ export default function Data() {
       <GlobalStats />
       <JockeyTrainerCombos />
       <SireTerrainStats />
+      <SireDistanceStats />
       <HippodromeDeepStats />
       <CordesExplorer />
     </div>
@@ -105,6 +106,102 @@ function SireTerrainStats() {
                     <td className="td text-sm">
                       <span className="font-semibold text-green">{pct(r.f.podiums / r.f.runs)} placé</span>
                       <span className="text-muted"> · {r.f.runs} crs ({r.f.wins} V.)</span>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  )
+}
+
+// --- Aptitude distance × étalon (index PMU complet) ---------------------------
+// « Les fils de quel étalon tiennent-ils la distance / sont-ils des sprinters ? »
+// Via la RPC sire_distance_stats. Disponible toutes disciplines (la distance existe
+// au plat, à l'obstacle ET au trot) — aucun re-crawl requis.
+const DIST_BUCKETS = [
+  ['', 'Toutes distances'],
+  ['sprint', 'Sprint (< 1600 m)'],
+  ['mile', 'Mile (1600-2000 m)'],
+  ['inter', 'Intermédiaire (2000-2400 m)'],
+  ['long', 'Tenue (2400-3000 m)'],
+  ['stayer', 'Stayer (≥ 3000 m)'],
+]
+const DIST_DISC = [['', 'Toutes disciplines'], ['plat', 'Plat'], ['obstacle', 'Obstacle'], ['trot', 'Trot']]
+
+function SireDistanceStats() {
+  const [data, setData] = useState(null)
+  const [bucket, setBucket] = useState('')
+  const [disc, setDisc] = useState('')
+
+  useEffect(() => { setData(null); sireDistanceStats(30, disc || null).then(setData) }, [disc])
+
+  if (!historyConfigured()) return null
+  const setupNeeded = data && !data.available && data.needsSetup
+
+  const rows = (() => {
+    if (!data?.available) return null
+    const all = data.rows || []
+    if (!bucket) return all.slice(0, 30)
+    return all
+      .map((r) => ({ ...r, b: r.distances?.[bucket] }))
+      .filter((r) => r.b && r.b.runs >= 8)
+      .map((r) => ({ ...r, bTaux: r.b.podiums / r.b.runs }))
+      .sort((a, b) => b.bTaux - a.bTaux || b.b.runs - a.b.runs)
+      .slice(0, 30)
+  })()
+
+  const controls = (
+    <div className="flex gap-2">
+      <select className="input-sm" value={disc} onChange={(e) => setDisc(e.target.value)}>
+        {DIST_DISC.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+      {data?.available && (
+        <select className="input-sm" value={bucket} onChange={(e) => setBucket(e.target.value)}>
+          {DIST_BUCKETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      )}
+    </div>
+  )
+
+  return (
+    <Section title="📏 Aptitude distance — étalons" right={controls}>
+      <p className="text-xs text-muted mb-3">
+        Rendement des étalons selon la distance, sur tout l'index PMU. Choisis une tranche pour voir « les fils de quels
+        pères s'y plaisent » (sprinters vs tenants de la distance). 100 % données réelles.
+      </p>
+      {setupNeeded ? (
+        <EmptyState icon="🛠️" title="Index à préparer" hint="Exécute supabase_sire_distance_stats.sql dans Supabase (aucun re-crawl nécessaire : la distance est déjà indexée)." />
+      ) : !data ? (
+        <Spinner label="Agrégation des étalons…" />
+      ) : !rows?.length ? (
+        <EmptyState icon="📡" title="Pas de données" hint="L'index PMU doit être alimenté (le père est crawlé) : node --env-file=.env server/indexer.mjs --days 365." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <th className="th">Étalon</th>
+                <th className="th">Courses</th>
+                <th className="th">% victoire</th>
+                <th className="th hidden sm:table-cell">Podiums</th>
+                {bucket && <th className="th">Sur cette distance</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.pere} className="hover:bg-green-soft/40">
+                  <td className="td font-semibold">{r.pere}</td>
+                  <td className="td text-sm text-muted">{r.runs}</td>
+                  <td className="td text-sm gold-text font-semibold">{pct(r.taux)}</td>
+                  <td className="td hidden sm:table-cell text-sm text-muted">{r.podiums}</td>
+                  {bucket && (
+                    <td className="td text-sm">
+                      <span className="font-semibold text-green">{pct(r.b.podiums / r.b.runs)} placé</span>
+                      <span className="text-muted"> · {r.b.runs} crs ({r.b.wins} V.)</span>
                     </td>
                   )}
                 </tr>

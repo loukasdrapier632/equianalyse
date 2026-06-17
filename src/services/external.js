@@ -95,3 +95,13 @@ export async function trackingReport(pmuDate, code, c) {
   const res = await getJson(`/api/tracking?check=1&${q}`, `track:${d}:${code}:${c}`, TTL.BZH)
   return res.available ? { available: true, url: `/api/tracking?${q}` } : { available: false }
 }
+
+// Sectionnels McLloyd PARSÉS (vitesse de fin par cheval, flag « à racheter »).
+// Renvoie { available, course, runners:[{num,cheval,jockey,rang,vitesseMax,
+// derniers600m(Sec),finishSpeedRank,finishSpeedGain,closer,topSpeed,...}], closers }.
+export async function trackingData(pmuDate, code, c) {
+  if (!pmuDate || !code || c == null) return { available: false }
+  const d = `${pmuDate.slice(4, 8)}${pmuDate.slice(2, 4)}${pmuDate.slice(0, 2)}` // JJMMAAAA -> AAAAMMJJ
+  const q = `d=${d}&code=${encodeURIComponent(code)}&c=${c}`
+  return getJson(`/api/tracking/data?${q}`, `trackdata:${d}:${code}:${c}`, TTL.BZH)
+}

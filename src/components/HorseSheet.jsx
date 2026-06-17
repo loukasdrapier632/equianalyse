@@ -5,7 +5,7 @@ import { getParticipants, getPerformances, extractIdentity, extractHorseHistory,
 import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse, getDescendants } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
-import { turfoStats, bzhCourse } from '../services/external.js'
+import { turfoStats, bzhCourse, trackingData } from '../services/external.js'
 import { fgHorseEngagements } from '../services/engagements.js'
 import { horseStats, radarProfile, preferredConditions, conditionVerdicts, classMove, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, aggregateStyle } from '../services/stats.js'
 import { euros, ordinal } from '../utils/format.js'
@@ -148,6 +148,9 @@ export default function HorseSheet({ nom, perfCtx }) {
           </Badge>
         )}
       </div>
+
+      {/* Notification « à suivre » : un tracking McLloyd récent l'a vu finir fort */}
+      {horseGalop !== false && <TrackingFollowBanner hist={hist} nom={nom} />}
 
       <div className="grid lg:grid-cols-[320px_1fr] gap-4 items-start">
         {/* Panneau identité (style Equidia) */}
@@ -505,6 +508,69 @@ const STYLE_UI = {
   meneur: { icon: '🚀', label: 'Meneur', cls: 'bg-rose-50 text-rose-700', bar: 'bg-rose-400', desc: 'fait la course en tête / aux avant-postes' },
   suiveur: { icon: '🎯', label: 'Suiveur', cls: 'bg-gold-soft text-gold-deep', bar: 'bg-gold', desc: 'évolue dans le peloton, au contact des leaders' },
   finisseur: { icon: '🏁', label: 'Finisseur', cls: 'bg-green-soft text-green', bar: 'bg-green', desc: 'temporise à l’arrière puis revient fort' },
+}
+
+// Notification « à suivre » : croise les courses GALOP récentes du cheval avec les
+// sectionnels McLloyd (France Galop). Si l'une d'elles l'a vu finir nettement plus
+// fort que son rang (closer / finisseur lancé tard), on l'affiche en haut de fiche.
+// Borné aux 3 dernières courses galop pour rester léger (chaque course = 1
+// reconstruction PMU + 1 lecture de tracking, le tout en cache). Silencieux sinon.
+const TRACK_CHECK_RACES = 3
+const nkName = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]/g, '')
+
+function TrackingFollowBanner({ hist, nom }) {
+  const [found, setFound] = useState(null)
+  const deadRef = useRef(false)
+  const races = useMemo(
+    () => (hist || []).filter((h) => h.iso && isGalop(h.discipline)).slice(0, TRACK_CHECK_RACES),
+    [hist]
+  )
+
+  useEffect(() => {
+    deadRef.current = false
+    setFound(null)
+    if (!races.length) return
+    const key = nkName(nom)
+    ;(async () => {
+      for (const race of races) {
+        if (deadRef.current) return
+        let ref
+        try { ref = (await getFullPastRace(race))?.ref } catch { continue }
+        if (!ref?.code || ref.C == null) continue
+        let t
+        try { t = await trackingData(ref.pmuDate, ref.code, ref.C) } catch { continue }
+        if (deadRef.current) return
+        if (!t?.available) continue // course non équipée tracking (hors Premium)
+        const me = (t.runners || []).find((r) => nkName(r.cheval) === key)
+        if (me?.closer) {
+          setFound({ runner: me, race, course: t.course })
+          return // on s'arrête au plus récent
+        }
+      }
+    })()
+    return () => { deadRef.current = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [races, nom])
+
+  if (!found) return null
+  const { runner, race, course } = found
+  const when = race.iso ? race.iso.split('-').reverse().join('/') : ''
+  return (
+    <div className="card border-l-4 border-green bg-green-soft/40 px-4 py-3">
+      <div className="flex items-start gap-3">
+        <span className="text-2xl leading-none">🔎</span>
+        <div className="text-sm">
+          <div className="font-semibold text-green-deep">À suivre — a fini plus fort que son rang</div>
+          <p className="text-green-deep/90 mt-0.5">
+            Au tracking de <b>{course?.titre || race.hippodrome}</b>{when ? ` (${when})` : ''}, {nom} a signé la{' '}
+            <b>{runner.finishSpeedRank}ᵉ meilleure vitesse de fin</b> (dernier 600m {runner.derniers600m})
+            tout en terminant <b>{runner.rang}ᵉ</b> — finisseur lancé trop tard / enfermé, à racheter.
+          </p>
+          <p className="text-[11px] text-muted mt-1">Sectionnels McLloyd · France Galop · 100 % données réelles.</p>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 function RunningStylePanel({ hist, nom }) {

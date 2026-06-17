@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { load as cheerioLoad } from 'cheerio'
 import { balancedJson, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace, parseAadConfig, extractAutoPostForm, parseFgClassement } from './parsers.mjs'
+import { parseTrackingPdf } from './tracking.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -687,6 +688,38 @@ app.get('/api/tracking', async (req, res) => {
     res.end(buf)
   } catch {
     res.status(502).end()
+  }
+})
+
+// --- Tracking exploité : sectionnels McLloyd parsés en JSON ------------------
+// On télécharge le même PDF que /api/tracking puis on le PARSE (server/tracking.mjs,
+// via pdfjs) pour renvoyer un tableau structuré : vitesse de fin (dernier 600m),
+// vitesse max, et le flag « à racheter » (a fini bien plus fort que son rang).
+// Cache 6 h (course passée = données immuables). Mêmes params que /api/tracking.
+app.get('/api/tracking/data', async (req, res) => {
+  const d = String(req.query.d || '')
+  const code = String(req.query.code || '').toUpperCase()
+  const c = String(req.query.c || '')
+  if (!/^\d{8}$/.test(d) || !/^[A-Z0-9]{3}$/.test(code) || !/^\d{1,2}$/.test(c)) {
+    return res.status(400).json({ error: 'paramètres invalides' })
+  }
+  const file = `${d}${code}${c.padStart(2, '0')}_last_times_fr.pdf`
+  const ck = `trkdata:${file}`
+  const hit = cacheGet(ck)
+  if (hit != null) return res.json(hit)
+  try {
+    const r = await fetch(`${FG_TRACKING}/${file}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) })
+    if (!r.ok || !/application\/pdf/.test(r.headers.get('content-type') || '')) {
+      const miss = { available: false }
+      cacheSet(ck, miss, 6 * 3600e3)
+      return res.json(miss)
+    }
+    const buf = Buffer.from(await r.arrayBuffer())
+    const parsed = await parseTrackingPdf(buf)
+    cacheSet(ck, parsed, 6 * 3600e3)
+    res.json(parsed)
+  } catch (e) {
+    res.status(502).json({ available: false, error: String(e?.message || e) })
   }
 })
 

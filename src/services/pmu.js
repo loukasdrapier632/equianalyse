@@ -118,6 +118,7 @@ export function flattenProgramme(prog) {
       courses.push({
         ...c,
         hippodrome: lbl(c.hippodrome) || hippo,
+        codeHippodrome: r.hippodrome?.code || r.hippodrome?.codeHippodrome || null,
         disciplineLabel: disciplineLabel(c.discipline),
         R: r.numOfficiel,
         C: c.numOrdre,
@@ -482,7 +483,7 @@ export async function getFullPastRace(race) {
         }
       })
       field.sort((a, b) => (a.place ?? 999) - (b.place ?? 999) || (a.num ?? 999) - (b.num ?? 999))
-      return { field, report, ref: { pmuDate, R: match.R, C: match.C } }
+      return { field, report, ref: { pmuDate, R: match.R, C: match.C, code: match.codeHippodrome } }
     }
     return null
   } catch {
