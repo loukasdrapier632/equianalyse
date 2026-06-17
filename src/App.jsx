@@ -20,6 +20,7 @@ const ArchivedRace = lazy(load.ArchivedRace)
 const Search = lazy(load.recherche)
 const HommeChevaux = lazy(load.hommeschevaux)
 const BaisseCote = lazy(load.baisses)
+const Racheter = lazy(load.racheter)
 const Quinte = lazy(load.quinte)
 const Tendances = lazy(load.tendances)
 const AnalyseIA = lazy(load.analyseia)
@@ -30,7 +31,7 @@ const Journal = lazy(load.journal)
 const Archives = lazy(load.archives)
 const Data = lazy(load.data)
 
-const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, quinte: Quinte, tendances: Tendances, analyseia: AnalyseIA, fiabilite: Fiabilite, media: Media, papier: Papier, journal: Journal, archives: Archives, data: Data }
+const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, racheter: Racheter, quinte: Quinte, tendances: Tendances, analyseia: AnalyseIA, fiabilite: Fiabilite, media: Media, papier: Papier, journal: Journal, archives: Archives, data: Data }
 
 function Main() {
   const { tab, stack } = useApp()

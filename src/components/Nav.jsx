@@ -15,6 +15,7 @@ const TABS = [
   ['hommeschevaux', 'Homme/Chevaux', '👤'],
   ['quinte', 'Quinté+', '➕'],
   ['baisses', 'Baisses', '📉'],
+  ['racheter', 'À racheter', '⭐'],
   ['tendances', 'Tendances', '🔥'],
   ['analyseia', 'Analyse IA', '🤖'],
   ['fiabilite', 'Fiabilité', '🎯'],

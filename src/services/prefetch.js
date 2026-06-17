@@ -12,6 +12,7 @@ export const load = {
   recherche: () => import('../tabs/Search.jsx'),
   hommeschevaux: () => import('../tabs/HommeChevaux.jsx'),
   baisses: () => import('../tabs/BaisseCote.jsx'),
+  racheter: () => import('../tabs/Racheter.jsx'),
   quinte: () => import('../tabs/Quinte.jsx'),
   tendances: () => import('../tabs/Tendances.jsx'),
   analyseia: () => import('../tabs/AnalyseIA.jsx'),
