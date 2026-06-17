@@ -104,7 +104,7 @@ function DayNav({ offset, setOffset }) {
         <button
           key={o}
           onClick={() => setOffset(o)}
-          className={`chip text-sm whitespace-nowrap capitalize ${
+          className={`rounded-full px-3.5 py-2 text-sm font-medium whitespace-nowrap capitalize transition ${
             o === offset ? 'bg-green text-white' : 'bg-page text-muted border border-line hover:bg-green-soft'
           }`}
         >
@@ -119,7 +119,7 @@ function ViewPill({ active, onClick, label, count }) {
   return (
     <button
       onClick={onClick}
-      className={`chip text-sm transition ${active ? 'bg-green text-white' : 'bg-page text-muted border border-line hover:bg-green-soft'}`}
+      className={`rounded-full px-3.5 py-2 text-sm font-medium transition ${active ? 'bg-green text-white' : 'bg-page text-muted border border-line hover:bg-green-soft'}`}
     >
       {label}{count != null && <span className="ml-1.5 opacity-70">{count}</span>}
     </button>

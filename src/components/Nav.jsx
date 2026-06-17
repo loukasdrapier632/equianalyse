@@ -1,5 +1,7 @@
-// Bandeau supérieur vert Equidia : logo + onglets + thème + alertes + suivis.
-// Desktop (md+) : barre d'onglets horizontale. Mobile : bouton ☰ → tiroir latéral.
+// Bandeau supérieur vert Equidia : logo + thème + alertes + suivis.
+// Desktop (md+) : barre d'onglets horizontale sous le bandeau.
+// Mobile : barre d'onglets FIXE EN BAS (façon app iOS) — 4 onglets au pouce + « Plus »
+// qui ouvre une feuille listant tous les onglets. Navigation en 1 tap.
 import { useEffect, useState } from 'react'
 import { useApp } from './AppContext.jsx'
 import { getTheme, setTheme } from '../services/theme.js'
@@ -22,130 +24,148 @@ const TABS = [
   ['archives', 'Archives', '🗂️'],
   ['data', 'Data', '📊'],
 ]
-// Onglets mis en avant dans le tiroir mobile (le reste va sous « Plus »).
-const PRIMARY = ['aujourdhui', 'quinte', 'baisses', 'tendances', 'analyseia']
+// Onglets directement accessibles dans la barre du bas (le reste va sous « Plus »).
+const BOTTOM = ['aujourdhui', 'recherche', 'quinte', 'tendances']
 
 export default function Nav() {
   const { tab, setTab, watchlistOpen, setWatchlistOpen, alertsOpen, setAlertsOpen } = useApp()
   const [theme, setThemeState] = useState(getTheme())
   const [unread, setUnread] = useState(unreadCount())
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [sheetOpen, setSheetOpen] = useState(false) // feuille « Plus » (mobile)
   useEffect(() => onAlertsChange(() => setUnread(unreadCount())), [])
-  // Échap ferme le tiroir ; on bloque le scroll de fond tant qu'il est ouvert.
+  // Échap ferme la feuille ; on bloque le scroll de fond tant qu'elle est ouverte.
   useEffect(() => {
-    if (!menuOpen) return
-    const onKey = (e) => e.key === 'Escape' && setMenuOpen(false)
+    if (!sheetOpen) return
+    const onKey = (e) => e.key === 'Escape' && setSheetOpen(false)
     document.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
-  }, [menuOpen])
+  }, [sheetOpen])
 
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark'
     setTheme(next)
     setThemeState(next)
   }
-  const go = (id) => { setTab(id); setMenuOpen(false) }
+  const go = (id) => { setTab(id); setSheetOpen(false) }
 
-  const primary = TABS.filter(([id]) => PRIMARY.includes(id))
-  const rest = TABS.filter(([id]) => !PRIMARY.includes(id))
-
-  const DrawerItem = ([id, label, icon]) => (
-    <button
-      key={id}
-      onClick={() => go(id)}
-      onPointerDown={() => prefetchTab(id)}
-      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition ${
-        tab === id ? 'bg-gold text-ink font-semibold' : 'text-ink hover:bg-page'
-      }`}
-    >
-      <span className="text-lg w-6 text-center">{icon}</span>
-      <span className="heading text-sm">{label}</span>
-    </button>
-  )
+  const bottom = BOTTOM.map((id) => TABS.find(([t]) => t === id)).filter(Boolean)
+  // « Plus » est actif quand l'onglet courant n'est pas dans la barre du bas.
+  const moreActive = !BOTTOM.includes(tab)
 
   return (
-    <header className="banner-green sticky top-0 z-40 shadow-md">
-      <div className="max-w-6xl mx-auto px-3 sm:px-4">
-        <div className="flex items-center justify-between h-14">
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setMenuOpen(true)}
-              className="md:hidden chip border border-white/30 text-white hover:bg-white/10 text-lg leading-none"
-              title="Menu"
-              aria-label="Ouvrir le menu"
-            >
-              ☰
-            </button>
+    <>
+      <header className="banner-green sticky top-0 z-40 shadow-md pt-[env(safe-area-inset-top)]">
+        <div className="max-w-6xl mx-auto px-3 sm:px-4">
+          <div className="flex items-center justify-between h-14">
             <button onClick={() => setTab('aujourdhui')} className="heading text-xl sm:text-2xl font-semibold tracking-wider">
               🏇 Equi<span className="text-gold">Analyse</span>
             </button>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={toggleTheme}
-              className="chip border border-white/30 text-white hover:bg-white/10"
-              title={theme === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
-            >
-              {theme === 'dark' ? '☀️ Clair' : '🌙 Sombre'}
-            </button>
-            <button
-              onClick={() => setAlertsOpen(!alertsOpen)}
-              className={`chip relative border ${alertsOpen ? 'bg-gold text-ink border-gold' : 'border-white/30 text-white hover:bg-white/10'}`}
-              title="Alertes chute de cote"
-            >
-              🔔
-              {unread > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
-                  {unread > 9 ? '9+' : unread}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => setWatchlistOpen(!watchlistOpen)}
-              className={`chip border ${watchlistOpen ? 'bg-gold text-ink border-gold' : 'border-white/30 text-white hover:bg-white/10'}`}
-              title="Mes chevaux suivis"
-            >
-              🔖 <span className="hidden sm:inline">Suivis</span>
-            </button>
-          </div>
-        </div>
-        {/* Barre d'onglets : desktop uniquement (mobile = tiroir ☰). */}
-        <nav className="hidden md:flex gap-1 overflow-x-auto pb-2 -mb-px">
-          {TABS.map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setTab(id)}
-              onPointerDown={() => prefetchTab(id)}
-              className={`heading text-sm px-4 py-1.5 rounded-t-lg whitespace-nowrap transition ${
-                tab === id ? 'bg-gold text-ink font-semibold' : 'text-white/85 hover:bg-white/10'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-      </div>
-
-      {/* Tiroir de navigation mobile */}
-      {menuOpen && (
-        <div className="fixed inset-0 z-50 md:hidden" onClick={() => setMenuOpen(false)}>
-          <div className="absolute inset-0 bg-ink/40" />
-          <aside className="relative w-72 max-w-[82%] bg-surface h-full shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
-            <div className="banner-green px-4 py-3 flex items-center justify-between">
-              <span className="heading text-lg">Navigation</span>
-              <button onClick={() => setMenuOpen(false)} className="text-white/80 hover:text-white text-xl" aria-label="Fermer">✕</button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={toggleTheme}
+                className="chip border border-white/30 text-white hover:bg-white/10"
+                title={theme === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
+              >
+                {theme === 'dark' ? '☀️' : '🌙'}<span className="hidden sm:inline ml-1">{theme === 'dark' ? 'Clair' : 'Sombre'}</span>
+              </button>
+              <button
+                onClick={() => setAlertsOpen(!alertsOpen)}
+                className={`chip relative border ${alertsOpen ? 'bg-gold text-ink border-gold' : 'border-white/30 text-white hover:bg-white/10'}`}
+                title="Alertes chute de cote"
+              >
+                🔔
+                {unread > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unread > 9 ? '9+' : unread}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => setWatchlistOpen(!watchlistOpen)}
+                className={`chip border ${watchlistOpen ? 'bg-gold text-ink border-gold' : 'border-white/30 text-white hover:bg-white/10'}`}
+                title="Mes chevaux suivis"
+              >
+                🔖 <span className="hidden sm:inline">Suivis</span>
+              </button>
             </div>
-            <nav className="flex-1 overflow-y-auto p-3">
-              <div className="text-[11px] uppercase tracking-wide text-muted font-semibold px-2 mb-1">Principaux</div>
-              {primary.map(DrawerItem)}
-              <div className="text-[11px] uppercase tracking-wide text-muted font-semibold px-2 mt-4 mb-1">Plus</div>
-              {rest.map(DrawerItem)}
-            </nav>
-          </aside>
+          </div>
+          {/* Barre d'onglets : desktop uniquement (mobile = barre du bas). */}
+          <nav className="hidden md:flex gap-1 overflow-x-auto pb-2 -mb-px">
+            {TABS.map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => setTab(id)}
+                onPointerDown={() => prefetchTab(id)}
+                className={`heading text-sm px-4 py-1.5 rounded-t-lg whitespace-nowrap transition ${
+                  tab === id ? 'bg-gold text-ink font-semibold' : 'text-white/85 hover:bg-white/10'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </header>
+
+      {/* Barre d'onglets fixe en bas (mobile uniquement) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-line shadow-[0_-2px_10px_rgba(0,0,0,0.08)] pb-[env(safe-area-inset-bottom)]">
+        <div className="flex items-stretch">
+          {bottom.map(([id, label, icon]) => (
+            <TabButton key={id} active={tab === id} icon={icon} label={label} onClick={() => go(id)} onPrefetch={() => prefetchTab(id)} />
+          ))}
+          <TabButton active={moreActive} icon="☰" label="Plus" onClick={() => setSheetOpen(true)} />
+        </div>
+      </nav>
+
+      {/* Feuille « Plus » : tous les onglets, en grille, ancrée en bas. */}
+      {sheetOpen && (
+        <div className="md:hidden fixed inset-0 z-50" onClick={() => setSheetOpen(false)}>
+          <div className="absolute inset-0 bg-ink/40" />
+          <div
+            className="absolute inset-x-0 bottom-0 bg-surface rounded-t-2xl shadow-2xl max-h-[80vh] overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 pt-3 pb-2 sticky top-0 bg-surface">
+              <span className="heading text-base text-green-deep">Tous les onglets</span>
+              <button onClick={() => setSheetOpen(false)} className="text-muted hover:text-ink text-xl px-2 -mr-2" aria-label="Fermer">✕</button>
+            </div>
+            <div className="grid grid-cols-3 gap-2 p-3 pt-1">
+              {TABS.map(([id, label, icon]) => (
+                <button
+                  key={id}
+                  onClick={() => go(id)}
+                  onPointerDown={() => prefetchTab(id)}
+                  className={`flex flex-col items-center justify-center gap-1 rounded-xl py-3 px-1 text-center transition ${
+                    tab === id ? 'bg-gold text-ink font-semibold' : 'bg-page text-ink hover:bg-green-soft'
+                  }`}
+                >
+                  <span className="text-2xl leading-none">{icon}</span>
+                  <span className="heading text-[11px] leading-tight">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
-    </header>
+    </>
+  )
+}
+
+// Bouton de la barre du bas : icône + libellé, cible tactile ≥ 56px de haut.
+function TabButton({ active, icon, label, onClick, onPrefetch }) {
+  return (
+    <button
+      onClick={onClick}
+      onPointerDown={onPrefetch}
+      className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-h-[56px] py-1.5 transition ${
+        active ? 'text-green-deep' : 'text-muted'
+      }`}
+      aria-current={active ? 'page' : undefined}
+    >
+      <span className={`text-xl leading-none ${active ? 'scale-110' : ''} transition-transform`}>{icon}</span>
+      <span className={`text-[10px] leading-none ${active ? 'font-semibold' : ''}`}>{label}</span>
+    </button>
   )
 }

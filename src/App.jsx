@@ -37,7 +37,7 @@ function Main() {
   const top = stack[stack.length - 1]
   const TabComp = TABS[tab] || Today
   return (
-    <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 pb-16">
+    <main className="max-w-6xl mx-auto px-3 sm:px-4 py-4 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-16">
       <ErrorBoundary key={tab + stack.length}>
         <Suspense fallback={<Spinner />}>
           {!top && <TabComp />}

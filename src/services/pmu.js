@@ -47,6 +47,11 @@ export function getCourse(pmuDate, R, C) {
   return fetchJson(`offline/programme/${pmuDate}/R${R}/C${C}`, { allow404: true }).catch(() => null)
 }
 
+// Lecture SYNCHRONE des participants en cache (ou null) : affichage instantané des
+// partants au montage de la vue course quand la course a déjà été consultée — pas
+// de flash de spinner (pendant que le fetch frais se fait en arrière-plan).
+export const peekParticipants = (pmuDate, R, C) => cacheGet(`part:${pmuDate}:R${R}C${C}`)
+
 export function getParticipants(pmuDate, R, C, { fresh = false } = {}) {
   const key = `part:${pmuDate}:R${R}C${C}`
   if (fresh) {

@@ -1,7 +1,7 @@
 // Vue d'une course : partants réels, cotes + mouvements, résultats, notation.
 import { useEffect, useMemo, useState, Fragment } from 'react'
 import {
-  getParticipants, getOrdreArrivee, getPerformances, getCourse, getProgramme,
+  getParticipants, peekParticipants, getOrdreArrivee, getPerformances, getCourse, getProgramme,
   normParticipant, parseArrivee, extractHorseHistory, disciplineLabel,
   reunionMeteo, normTerrain, normRaceReport, equipementChips, getRapports,
   flattenProgramme, computeDecharges, getFullPastRace,
@@ -26,11 +26,35 @@ import CourseSummary from './CourseSummary.jsx'
 // Clé de comparaison souple d'un nom de jockey (accents/casse/ponctuation ignorés).
 const jockeyKey = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]/g, '')
 
+// Planifie une tâche pour les temps morts (après la 1re peinture des partants), avec
+// repli setTimeout. Sert à DIFFÉRER tout l'enrichissement secondaire pour que le
+// fetch critique des partants ne soit pas mis en file derrière (iPhone : ~6 connexions).
+const idle = (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 120))
+const cancelIdle = (id) => (typeof cancelIdleCallback === 'function' ? cancelIdleCallback(id) : clearTimeout(id))
+
+// Exécute des tâches async avec une concurrence limitée : évite de saturer les
+// connexions du navigateur (le calcul « jockey solo » lit les partants de toutes
+// les courses de la réunion).
+async function mapLimit(items, limit, fn) {
+  const out = []
+  let i = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) { const idx = i++; out[idx] = await fn(items[idx], idx) }
+  })
+  await Promise.all(workers)
+  return out
+}
+
 export default function CourseView({ course }) {
   const { pmuDate, R, C } = course
   const { pop, openHorse, openReplay, openCourse } = useApp()
   const [siblings, setSiblings] = useState(null)
-  const [parts, setParts] = useState(null)
+  // Init synchrone depuis le cache : affichage instantané des partants quand la
+  // course a déjà été consultée (le fetch frais se fait ensuite en arrière-plan).
+  const [parts, setParts] = useState(() => {
+    const cached = peekParticipants(pmuDate, R, C)
+    return cached ? (cached.participants || []).map(normParticipant) : null
+  })
   const [arrivee, setArrivee] = useState(null)
   const [perfs, setPerfs] = useState(null)
   const [error, setError] = useState(null)
@@ -46,44 +70,17 @@ export default function CourseView({ course }) {
 
   const status = raceStatus(course.heure, !!arrivee)
 
-  // Jockeys qui ne montent qu'une seule fois sur toute la réunion : signal classique
-  // (un jockey ne se déplace souvent que pour un cheval qu'il juge bien placé). On
-  // agrège les partants de TOUTES les courses de la réunion (participants en cache).
+  // --- Fetch CRITIQUE : les partants (+ arrivée). Prioritaire, rien d'autre ne
+  // doit lui passer devant (sur iPhone le navigateur n'ouvre que ~6 connexions). --
   useEffect(() => {
     let dead = false
-    setSoloJockeys(null)
-    getProgramme(pmuDate)
-      .then((prog) => {
-        const inReunion = flattenProgramme(prog).courses.filter((c) => c.R === R)
-        if (!inReunion.length) return null
-        return Promise.all(inReunion.map((c) => getParticipants(pmuDate, R, c.C).catch(() => null)))
-      })
-      .then((all) => {
-        if (dead || !all) return
-        const count = new Map()
-        for (const pData of all) {
-          for (const part of pData?.participants || []) {
-            const np = normParticipant(part)
-            if (np.nonPartant) continue
-            const k = jockeyKey(np.jockey)
-            if (k) count.set(k, (count.get(k) || 0) + 1)
-          }
-        }
-        setSoloJockeys(new Set([...count.entries()].filter(([, n]) => n === 1).map(([k]) => k)))
-      })
-      .catch(() => {})
-    return () => { dead = true }
-  }, [pmuDate, R])
-
-  useEffect(() => {
-    let dead = false
-    async function load(fresh) {
+    // hadCache : on évite d'écraser des partants déjà affichés (cache) par une erreur.
+    const hadCache = !!peekParticipants(pmuDate, R, C)
+    async function loadCritical(fresh) {
       try {
         const pData = await getParticipants(pmuDate, R, C, { fresh })
-        if (dead || !pData) {
-          if (!pData) setError('Partants indisponibles (API PMU injoignable).')
-          return
-        }
+        if (dead) return
+        if (!pData) { if (!hadCache) setError('Partants indisponibles (API PMU injoignable).'); return }
         const normed = (pData.participants || []).map(normParticipant)
         setParts(normed)
         setError(null)
@@ -96,61 +93,101 @@ export default function CourseView({ course }) {
         const arr = await getOrdreArrivee(pmuDate, R, C)
         if (dead) return
         if (arr?.ordreArrivee?.length) {
-          setArrivee(parseArrivee(arr))
-          indexResult(normed, parseArrivee(arr), { pmuDate, R, C, hippodrome: course.hippodrome })
+          const parsed = parseArrivee(arr)
+          setArrivee(parsed)
+          indexResult(normed, parsed, { pmuDate, R, C, hippodrome: course.hippodrome })
         }
       } catch (e) {
-        if (!dead) setError('Erreur PMU : ' + e.message)
+        if (!dead && !hadCache) setError('Erreur PMU : ' + e.message)
       }
     }
-    load(false)
-    getPerformances(pmuDate, R, C).then((d) => !dead && setPerfs(d))
-    bzhCourse(pmuDate, R, C).then((d) => !dead && d?.available && setBzh(d))
-    // Notes « Avant course » Equidia — on les retient seulement si l'hippodrome
-    // Equidia correspond (garde-fou contre un éventuel décalage de numérotation).
-    const normH = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
-    equidiaNotes(pmuDate, R, C).then((d) => {
-      if (dead || !d?.available) return
-      const a = normH(d.hippodrome), b = normH(course.hippodrome)
-      if (a && b && !(a.includes(b) || b.includes(a))) return
-      const map = {}
-      ;(d.notes || []).forEach((n) => { map[n.num] = n })
-      setEq({ notes: map, presentation: d.presentation || '' })
-    })
-    // Météo réelle (niveau réunion) depuis le programme + terrain depuis le détail de course.
-    // On en profite pour récupérer les courses voisines de la réunion (navigation ◀ ▶).
-    getProgramme(pmuDate).then((prog) => {
-      if (dead) return
-      setMeteo(reunionMeteo(prog, R))
-      const sibs = flattenProgramme(prog).courses
-        .filter((x) => x.R === R)
-        .sort((a, b) => (a.C || 0) - (b.C || 0))
-      setSiblings(sibs)
-    }).catch(() => {})
-    getCourse(pmuDate, R, C).then((cd) => {
-      if (dead) return
-      setTerrain(normTerrain(cd))
-      setReport(normRaceReport(cd))
-      setDetail(cd)
-      // Rapport de Tracking France Galop : galop uniquement, après la course,
-      // sur les hippodromes Premium équipés (la dispo réelle est testée serveur).
-      const code = cd.hippodrome?.codeHippodrome
-      const galop = !/ATTELE|MONTE/.test(cd.discipline || course.discipline || '')
-      const fini = cd.arriveeDefinitive || cd.isArriveeDefinitive || (cd.ordreArrivee?.length > 0)
-      if (code && galop && fini) {
-        trackingReport(pmuDate, code, C).then((t) => { if (!dead && t.available) setTracking(t) })
-      }
-    }).catch(() => {})
+    loadCritical(false)
     // Cotes : rafraîchissement 2 min tant que la course n'est pas partie.
     const t = setInterval(() => {
-      if (raceStatus(course.heure, false) !== 'terminee') load(true)
-      else if (!arrivee) load(true) // tenter l'arrivée
+      if (raceStatus(course.heure, false) !== 'terminee') loadCritical(true)
+      else if (!arrivee) loadCritical(true) // tenter l'arrivée
     }, 2 * 60e3)
     return () => { dead = true; clearInterval(t) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pmuDate, R, C])
 
-  const allCotes = useMemo(() => (parts || []).filter((p) => p.cote != null && !p.nonPartant).map((p) => p.cote), [parts])
+  // --- Enrichissement SECONDAIRE : différé après la 1re peinture des partants
+  // (perfs, stats turf.bzh, notes Equidia, météo/voisines, détail course/tracking).
+  useEffect(() => {
+    let dead = false
+    const id = idle(() => {
+      if (dead) return
+      getPerformances(pmuDate, R, C).then((d) => !dead && setPerfs(d))
+      bzhCourse(pmuDate, R, C).then((d) => !dead && d?.available && setBzh(d))
+      // Notes « Avant course » Equidia — retenues seulement si l'hippodrome Equidia
+      // correspond (garde-fou contre un éventuel décalage de numérotation).
+      const normH = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
+      equidiaNotes(pmuDate, R, C).then((d) => {
+        if (dead || !d?.available) return
+        const a = normH(d.hippodrome), b = normH(course.hippodrome)
+        if (a && b && !(a.includes(b) || b.includes(a))) return
+        const map = {}
+        ;(d.notes || []).forEach((n) => { map[n.num] = n })
+        setEq({ notes: map, presentation: d.presentation || '' })
+      })
+      // Météo réelle (réunion) + courses voisines de la réunion (navigation ◀ ▶).
+      getProgramme(pmuDate).then((prog) => {
+        if (dead) return
+        setMeteo(reunionMeteo(prog, R))
+        const sibs = flattenProgramme(prog).courses
+          .filter((x) => x.R === R)
+          .sort((a, b) => (a.C || 0) - (b.C || 0))
+        setSiblings(sibs)
+      }).catch(() => {})
+      getCourse(pmuDate, R, C).then((cd) => {
+        if (dead) return
+        setTerrain(normTerrain(cd))
+        setReport(normRaceReport(cd))
+        setDetail(cd)
+        // Rapport de Tracking France Galop : galop uniquement, après la course,
+        // sur les hippodromes Premium équipés (la dispo réelle est testée serveur).
+        const code = cd.hippodrome?.codeHippodrome
+        const galop = !/ATTELE|MONTE/.test(cd.discipline || course.discipline || '')
+        const fini = cd.arriveeDefinitive || cd.isArriveeDefinitive || (cd.ordreArrivee?.length > 0)
+        if (code && galop && fini) {
+          trackingReport(pmuDate, code, C).then((t) => { if (!dead && t.available) setTracking(t) })
+        }
+      }).catch(() => {})
+    })
+    return () => { dead = true; cancelIdle(id) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pmuDate, R, C])
+
+  // Jockeys qui ne montent qu'une seule fois sur toute la réunion : signal classique
+  // (un jockey ne se déplace souvent que pour un cheval qu'il juge bien placé). On
+  // agrège les partants de TOUTES les courses de la réunion. Différé + concurrence
+  // limitée pour ne pas concurrencer le fetch des partants affichés.
+  useEffect(() => {
+    let dead = false
+    setSoloJockeys(null)
+    const id = idle(async () => {
+      try {
+        const prog = await getProgramme(pmuDate)
+        if (dead) return
+        const inReunion = flattenProgramme(prog).courses.filter((c) => c.R === R)
+        if (!inReunion.length) return
+        const all = await mapLimit(inReunion, 3, (c) => getParticipants(pmuDate, R, c.C).catch(() => null))
+        if (dead) return
+        const count = new Map()
+        for (const pData of all) {
+          for (const part of pData?.participants || []) {
+            const np = normParticipant(part)
+            if (np.nonPartant) continue
+            const k = jockeyKey(np.jockey)
+            if (k) count.set(k, (count.get(k) || 0) + 1)
+          }
+        }
+        setSoloJockeys(new Set([...count.entries()].filter(([, n]) => n === 1).map(([k]) => k)))
+      } catch { /* best-effort */ }
+    })
+    return () => { dead = true; cancelIdle(id) }
+  }, [pmuDate, R])
+
   // Décharges déduites + présence de valeurs handicap (colonne Valeur affichée seulement alors).
   const decharges = useMemo(() => computeDecharges(parts || []), [parts])
   const hasValeur = useMemo(() => (parts || []).some((p) => p.valeur != null), [parts])
@@ -215,45 +252,51 @@ export default function CourseView({ course }) {
 
         {arrivee && parts && <Resultats arrivee={arrivee} parts={parts} openHorse={openHorse} ctx={{ pmuDate, R, C }} report={report} />}
 
-        {parts && (
-          <div className="overflow-x-auto">
-            <div className="flex items-center justify-between px-4 pt-3">
-              <h3 className="heading text-sm text-green-deep">{arrivee ? 'Partants' : `${parts.filter((p) => !p.nonPartant).length} partants`}</h3>
+        {parts && (() => {
+          const cond = { hippodrome: course.hippodrome, distance: course.distance, terrain: terrain?.intitule || terrain?.typePiste || null, allocation }
+          const partantProps = (p) => ({
+            p, ctx: { pmuDate, R, C }, perfs, bzh, cond,
+            decharge: decharges.get(p.num), outlook,
+            soloJockey: !!soloJockeys && soloJockeys.has(jockeyKey(p.jockey)),
+            eqNote: eq?.notes?.[p.num],
+            expanded: expanded === p.num,
+            onExpand: () => setExpanded(expanded === p.num ? null : p.num),
+            openHorse,
+          })
+          return (
+            <div className="pt-3">
+              <div className="flex items-center justify-between px-4">
+                <h3 className="heading text-sm text-green-deep">{arrivee ? 'Partants' : `${parts.filter((p) => !p.nonPartant).length} partants`}</h3>
+              </div>
+              {/* Desktop ≥ sm : tableau */}
+              <div className="hidden sm:block overflow-x-auto">
+                <table className="w-full mt-2">
+                  <thead>
+                    <tr>
+                      <th className="th w-10">N°</th>
+                      <th className="th">Cheval</th>
+                      <th className="th hidden sm:table-cell">Jockey</th>
+                      <th className="th hidden md:table-cell">Entraîneur</th>
+                      <th className="th hidden md:table-cell">Poids</th>
+                      {hasValeur && <th className="th hidden md:table-cell" title="Valeur handicap (rating PMU)">Valeur</th>}
+                      <th className="th hidden sm:table-cell">Corde</th>
+                      <th className="th">Cote</th>
+                      <th className="th hidden lg:table-cell">Musique</th>
+                      <th className="th w-8"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parts.map((p) => <PartantRow key={p.num} hasValeur={hasValeur} {...partantProps(p)} />)}
+                  </tbody>
+                </table>
+              </div>
+              {/* Mobile < sm : cartes */}
+              <ul className="sm:hidden mt-2 divide-y divide-line border-t border-line">
+                {parts.map((p) => <PartantCard key={p.num} {...partantProps(p)} />)}
+              </ul>
             </div>
-            <table className="w-full mt-2">
-              <thead>
-                <tr>
-                  <th className="th w-10">N°</th>
-                  <th className="th">Cheval</th>
-                  <th className="th hidden sm:table-cell">Jockey</th>
-                  <th className="th hidden md:table-cell">Entraîneur</th>
-                  <th className="th hidden md:table-cell">Poids</th>
-                  {hasValeur && <th className="th hidden md:table-cell" title="Valeur handicap (rating PMU)">Valeur</th>}
-                  <th className="th hidden sm:table-cell">Corde</th>
-                  <th className="th">Cote</th>
-                  <th className="th hidden lg:table-cell">Musique</th>
-                  <th className="th w-8"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {parts.map((p) => (
-                  <PartantRow
-                    key={p.num} p={p} ctx={{ pmuDate, R, C }} allCotes={allCotes}
-                    perfs={perfs} bzh={bzh}
-                    cond={{ hippodrome: course.hippodrome, distance: course.distance, terrain: terrain?.intitule || terrain?.typePiste || null, allocation }}
-                    hasValeur={hasValeur} decharge={decharges.get(p.num)}
-                    outlook={outlook}
-                    soloJockey={!!soloJockeys && soloJockeys.has(jockeyKey(p.jockey))}
-                    eqNote={eq?.notes?.[p.num]}
-                    expanded={expanded === p.num}
-                    onExpand={() => setExpanded(expanded === p.num ? null : p.num)}
-                    openHorse={openHorse}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+          )
+        })()}
 
         <div className="px-4 py-3 flex items-center gap-3 flex-wrap border-t border-line">
           <button
@@ -295,29 +338,157 @@ export default function CourseView({ course }) {
   )
 }
 
-function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, outlook, soloJockey, eqNote, expanded, onExpand, openHorse }) {
-  const jkProps = soloJockey
-    ? { className: 'text-rose-600 font-semibold', title: 'Ce jockey ne monte qu’une seule fois sur la réunion' }
-    : {}
+// Données dérivées d'un partant (cote/mouvement, historique, profils, équipement…),
+// partagées par la ligne de tableau (desktop) ET la carte (mobile).
+function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh }) {
   const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
   const history = useMemo(() => (perfs ? extractHorseHistory(perfs, p.nom) : null), [perfs, p.nom])
   const layoff = useMemo(() => (history ? layoffInfo(history, pmuToIso(ctx.pmuDate)) : null), [history, ctx.pmuDate])
   const profile = useMemo(() => (history ? courseProfile(history, cond) : null), [history, cond])
-  const profileStrong = isProfileStrong(profile)
   const affinity = useMemo(() => (history ? terrainAffinity(history, cond?.terrain) : null), [history, cond])
-  const affinityStrong = isAffinityStrong(affinity)
   // Affinité pour le terrain ANNONCÉ (si la météo doit le faire évoluer).
   const futureAffinity = useMemo(
     () => (history && outlook ? terrainAffinity(history, outlook.to.label) : null),
     [history, outlook]
   )
-  const futureAffinityStrong = isAffinityStrong(futureAffinity)
   const equip = useMemo(() => equipementChips(p), [p])
   // Contexte enrichi pour la fiche cheval : conditions du jour (verdicts) + allocation (catégorie).
   const horseCtx = { ...ctx, hippodrome: cond?.hippodrome, distance: cond?.distance, terrain: cond?.terrain, allocation: cond?.allocation }
   // Écurie en forme : taux de victoire récent de l'entraîneur (stat turf.bzh, factuelle).
   const ts = bzh?.horses?.find((h) => h.num === p.num)?.trainerStats
   const ecurieForme = ts?.tauxVictoire != null && ts.tauxVictoire >= 25 && (ts.courses || 0) >= 10 ? ts : null
+  return {
+    mv, history, layoff, profile, profileStrong: isProfileStrong(profile),
+    affinity, affinityStrong: isAffinityStrong(affinity),
+    futureAffinity, futureAffinityStrong: isAffinityStrong(futureAffinity),
+    equip, horseCtx, ecurieForme,
+  }
+}
+
+// Pastilles signalétiques d'un partant (rentrée, équipement, écurie, profil, terrain,
+// note Equidia). Renvoie null si rien à signaler. `className` stylise le conteneur.
+function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
+  const { layoff, equip, ecurieForme, profile, profileStrong, affinity, affinityStrong, futureAffinity, futureAffinityStrong } = ins
+  const hasAny = !!(layoff?.isReappearance || (layoff && layoff.days != null) || equip.length ||
+    ecurieForme || profileStrong || affinityStrong || futureAffinityStrong || eqNote?.note)
+  if (!hasAny) return null
+  return (
+    <span className={`inline-flex items-center gap-1 flex-wrap ${className}`}>
+      {layoff?.isReappearance && (
+        <span
+          className="chip bg-gold-soft text-gold-deep text-[10px]"
+          title={`Dernière course le ${layoff.lastDate}${
+            layoff.record
+              ? ` · sur ses rentrées passées : ${layoff.record.podiums}/${layoff.record.runs} placé(s), ${layoff.record.wins} gagné(s)`
+              : ' · pas de rentrée passée connue'
+          }`}
+        >
+          🌱 Rentrée {layoff.days} j
+        </span>
+      )}
+      {layoff && !layoff.isReappearance && layoff.days != null && (
+        <span
+          className="chip bg-page text-muted border border-line text-[10px]"
+          title={`Dernière course le ${layoff.lastDate} — ${layoff.days} jours de repos`}
+        >
+          ⏱ {layoff.days} j
+        </span>
+      )}
+      {equip.map((e) => (
+        <span
+          key={e.label}
+          className={`chip text-[10px] ${e.strong ? 'bg-green text-white' : 'bg-page text-muted border border-line'}`}
+          title={e.title}
+        >
+          {e.label}
+        </span>
+      ))}
+      {ecurieForme && (
+        <span
+          className="chip bg-rose-50 text-rose-700 text-[10px]"
+          title={`Entraîneur en forme : ${ecurieForme.tauxVictoire}% de réussite sur ${ecurieForme.courses} courses récentes (stats turf.bzh)`}
+        >
+          🔥 Écurie {ecurieForme.tauxVictoire}%
+        </span>
+      )}
+      {profileStrong && (
+        <span className="chip bg-green text-white text-[10px]" title={profileTitle(profile, cond)}>
+          🎯 Profil
+        </span>
+      )}
+      {affinityStrong && (
+        <span
+          className="chip bg-sky-100 text-sky-800 text-[10px]"
+          title={`Sur ${affinity.label} : ${affinity.wins} victoire(s), ${affinity.podiums} placé(s) en ${affinity.runs} sortie(s)`}
+        >
+          💧 Aime ce terrain
+        </span>
+      )}
+      {futureAffinityStrong && (
+        <span
+          className="chip bg-sky-100 text-sky-800 text-[10px]"
+          title={`Terrain annoncé en évolution vers ${outlook.toShort} (météo) — sur ${futureAffinity.label} : ${futureAffinity.wins} victoire(s), ${futureAffinity.podiums} placé(s) en ${futureAffinity.runs} sortie(s)`}
+        >
+          {outlook.dir === 'worse' ? '🌧️' : '☀️'} Aime le terrain annoncé
+        </span>
+      )}
+      {eqNote?.note && (
+        <span className="chip bg-green-soft text-green-deep text-[10px]" title="Note Avant course Equidia disponible — déplier">
+          📝 Avant course{eqNote.noteEquidia != null ? ` · note ${eqNote.noteEquidia}/5` : ''}
+        </span>
+      )}
+    </span>
+  )
+}
+
+// Pastille de mouvement de cote (▼/▲ + delta), partagée tableau/carte.
+function CoteMove({ mv }) {
+  if (!mv) return null
+  return (
+    <span
+      className={`chip text-[10px] ${mv.direction === 'down' ? 'bg-green-soft text-green' : 'bg-rose-50 text-rose-700'}`}
+      title={`Cote initiale ${fmtCote(mv.from)}${mv.moving ? ' · en mouvement' : ''}`}
+    >
+      {mv.direction === 'down' ? '▼' : '▲'} {mv.delta > 0 ? '+' : ''}{mv.delta}
+      {mv.moving && ' ●'}
+    </span>
+  )
+}
+
+// Bloc déplié d'un partant (note Equidia, profil, 5 dernières courses, évolution cote),
+// partagé tableau/carte.
+function PartantExpanded({ p, ctx, cond, perfs, ins, eqNote }) {
+  const { profile, history, mv } = ins
+  return (
+    <>
+      {eqNote?.note && (
+        <div className="mb-3 rounded-lg bg-green-soft/60 border border-green/20 p-3">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-semibold text-green-deep uppercase">📝 Avant course — Equidia</span>
+            {eqNote.noteEquidia != null && <span className="chip bg-green text-white text-[10px]">Note {eqNote.noteEquidia}/5</span>}
+            {eqNote.coteJournaliste != null && <span className="chip bg-gold-soft text-gold-deep text-[10px]">Cote presse {eqNote.coteJournaliste}</span>}
+          </div>
+          <p className="text-sm text-green-deep leading-relaxed">{eqNote.note}</p>
+        </div>
+      )}
+      {profile && <CourseProfileBlock profile={profile} cond={cond} />}
+      <div className="grid md:grid-cols-3 gap-4">
+        <div className="md:col-span-2">
+          <LastRaces history={history} perfsLoaded={!!perfs} nom={p.nom} />
+        </div>
+        <OddsTrend ctx={ctx} num={p.num} cote={p.cote} direction={mv?.direction} />
+      </div>
+    </>
+  )
+}
+
+// Ligne de tableau d'un partant (desktop ≥ sm).
+function PartantRow({ p, ctx, perfs, bzh, cond, hasValeur, decharge, outlook, soloJockey, eqNote, expanded, onExpand, openHorse }) {
+  const ins = usePartantInsights(p, { ctx, perfs, cond, outlook, bzh })
+  const { mv, horseCtx } = ins
+  const jkProps = soloJockey
+    ? { className: 'text-rose-600 font-semibold', title: 'Ce jockey ne monte qu’une seule fois sur la réunion' }
+    : {}
   const nCols = 9 + (hasValeur ? 1 : 0)
   return (
     <>
@@ -328,84 +499,8 @@ function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, o
             <Casaque url={p.casaque} alt={`Casaque ${p.nom}`} />
             <FollowStar nom={p.nom} size="text-base" />
             <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: horseCtx })} />
-            {layoff?.isReappearance && (
-              <span
-                className="chip bg-gold-soft text-gold-deep text-[10px]"
-                title={`Dernière course le ${layoff.lastDate}${
-                  layoff.record
-                    ? ` · sur ses rentrées passées : ${layoff.record.podiums}/${layoff.record.runs} placé(s), ${layoff.record.wins} gagné(s)`
-                    : ' · pas de rentrée passée connue'
-                }`}
-              >
-                🌱 Rentrée {layoff.days} j
-              </span>
-            )}
-            {layoff && !layoff.isReappearance && layoff.days != null && (
-              <span
-                className="chip bg-page text-muted border border-line text-[10px]"
-                title={`Dernière course le ${layoff.lastDate} — ${layoff.days} jours de repos`}
-              >
-                ⏱ {layoff.days} j
-              </span>
-            )}
-            {equip.map((e) => (
-              <span
-                key={e.label}
-                className={`chip text-[10px] ${e.strong ? 'bg-green text-white' : 'bg-page text-muted border border-line'}`}
-                title={e.title}
-              >
-                {e.label}
-              </span>
-            ))}
-            {ecurieForme && (
-              <span
-                className="chip bg-rose-50 text-rose-700 text-[10px]"
-                title={`Entraîneur en forme : ${ecurieForme.tauxVictoire}% de réussite sur ${ecurieForme.courses} courses récentes (stats turf.bzh)`}
-              >
-                🔥 Écurie {ecurieForme.tauxVictoire}%
-              </span>
-            )}
-            {profileStrong && (
-              <span className="chip bg-green text-white text-[10px]" title={profileTitle(profile, cond)}>
-                🎯 Profil
-              </span>
-            )}
-            {affinityStrong && (
-              <span
-                className="chip bg-sky-100 text-sky-800 text-[10px]"
-                title={`Sur ${affinity.label} : ${affinity.wins} victoire(s), ${affinity.podiums} placé(s) en ${affinity.runs} sortie(s)`}
-              >
-                💧 Aime ce terrain
-              </span>
-            )}
-            {futureAffinityStrong && (
-              <span
-                className="chip bg-sky-100 text-sky-800 text-[10px]"
-                title={`Terrain annoncé en évolution vers ${outlook.toShort} (météo) — sur ${futureAffinity.label} : ${futureAffinity.wins} victoire(s), ${futureAffinity.podiums} placé(s) en ${futureAffinity.runs} sortie(s)`}
-              >
-                {outlook.dir === 'worse' ? '🌧️' : '☀️'} Aime le terrain annoncé
-              </span>
-            )}
-            {eqNote?.note && (
-              <span className="chip bg-green-soft text-green-deep text-[10px]" title="Note Avant course Equidia disponible — déplier">
-                📝 Avant course{eqNote.noteEquidia != null ? ` · note ${eqNote.noteEquidia}/5` : ''}
-              </span>
-            )}
+            <PartantChips ins={ins} cond={cond} outlook={outlook} eqNote={eqNote} />
           </span>
-          <div className="text-xs text-muted sm:hidden flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-            <PersonName nom={p.jockey} kind="jockey" {...jkProps} />
-            {p.entraineur && p.entraineur !== '—' && (
-              <span>Ent. <PersonName nom={p.entraineur} kind="entraineur" /></span>
-            )}
-            {p.poids != null && (
-              <span>
-                {p.poids} kg
-                {decharge ? <span className="text-gold-deep"> (−{String(decharge).replace('.', ',')})</span> : ''}
-              </span>
-            )}
-            {p.valeur != null && <span>Val. <span className="font-semibold text-ink">{String(p.valeur).replace('.', ',')}</span></span>}
-            {p.corde != null && <span>Corde {p.corde}</span>}
-          </div>
         </td>
         <td className="td hidden sm:table-cell text-sm">
           <PersonName nom={p.jockey} kind="jockey" {...jkProps} />
@@ -433,15 +528,7 @@ function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, o
         <td className="td">
           <div className="flex items-center gap-1.5">
             <span className="font-bold gold-text">{fmtCote(p.cote)}</span>
-            {mv && (
-              <span
-                className={`chip text-[10px] ${mv.direction === 'down' ? 'bg-green-soft text-green' : 'bg-rose-50 text-rose-700'}`}
-                title={`Cote initiale ${fmtCote(mv.from)}${mv.moving ? ' · en mouvement' : ''}`}
-              >
-                {mv.direction === 'down' ? '▼' : '▲'} {mv.delta > 0 ? '+' : ''}{mv.delta}
-                {mv.moving && ' ●'}
-              </span>
-            )}
+            <CoteMove mv={mv} />
           </div>
         </td>
         <td className="td hidden lg:table-cell text-xs text-muted font-mono">{p.musique}</td>
@@ -454,27 +541,65 @@ function PartantRow({ p, ctx, allCotes, perfs, bzh, cond, hasValeur, decharge, o
       {expanded && (
         <tr>
           <td colSpan={nCols} className="td bg-page/60">
-            {eqNote?.note && (
-              <div className="mb-3 rounded-lg bg-green-soft/60 border border-green/20 p-3">
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="text-xs font-semibold text-green-deep uppercase">📝 Avant course — Equidia</span>
-                  {eqNote.noteEquidia != null && <span className="chip bg-green text-white text-[10px]">Note {eqNote.noteEquidia}/5</span>}
-                  {eqNote.coteJournaliste != null && <span className="chip bg-gold-soft text-gold-deep text-[10px]">Cote presse {eqNote.coteJournaliste}</span>}
-                </div>
-                <p className="text-sm text-green-deep leading-relaxed">{eqNote.note}</p>
-              </div>
-            )}
-            {profile && <CourseProfileBlock profile={profile} cond={cond} />}
-            <div className="grid md:grid-cols-3 gap-4">
-              <div className="md:col-span-2">
-                <LastRaces history={history} perfsLoaded={!!perfs} nom={p.nom} />
-              </div>
-              <OddsTrend ctx={ctx} num={p.num} cote={p.cote} direction={mv?.direction} />
-            </div>
+            <PartantExpanded p={p} ctx={ctx} cond={cond} perfs={perfs} ins={ins} eqNote={eqNote} />
           </td>
         </tr>
       )}
     </>
+  )
+}
+
+// Carte d'un partant (mobile < sm) : lisible au pouce, cote bien visible, dépliage
+// pleine largeur. Toute la zone droite (cote + chevron) est une grande cible tactile.
+function PartantCard({ p, ctx, perfs, bzh, cond, decharge, outlook, soloJockey, eqNote, expanded, onExpand, openHorse }) {
+  const ins = usePartantInsights(p, { ctx, perfs, cond, outlook, bzh })
+  const { mv, horseCtx } = ins
+  const jkProps = soloJockey
+    ? { className: 'text-rose-600 font-semibold', title: 'Ce jockey ne monte qu’une seule fois sur la réunion' }
+    : {}
+  const struck = p.nonPartant ? 'line-through' : ''
+  return (
+    <li className={p.nonPartant ? 'opacity-50' : ''}>
+      <div className="px-3 py-3">
+        <div className="flex items-start gap-2.5">
+          <span className={`num-badge h-8 w-8 text-sm shrink-0 ${struck}`}>{p.num}</span>
+          <Casaque url={p.casaque} alt={`Casaque ${p.nom}`} size="h-7 w-7" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <FollowStar nom={p.nom} size="text-lg" />
+              <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: horseCtx })} className={`min-w-0 truncate ${struck}`} />
+            </div>
+            <div className="text-xs text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+              <PersonName nom={p.jockey} kind="jockey" {...jkProps} />
+              {p.poids != null && (
+                <span>
+                  {p.poids} kg
+                  {decharge ? <span className="text-gold-deep"> (−{String(decharge).replace('.', ',')})</span> : ''}
+                </span>
+              )}
+              {p.valeur != null && <span>Val. <span className="font-semibold text-ink">{String(p.valeur).replace('.', ',')}</span></span>}
+              {p.corde != null && <span>Corde {p.corde}</span>}
+            </div>
+          </div>
+          <button
+            onClick={onExpand}
+            className="shrink-0 flex flex-col items-end justify-center min-w-[60px] min-h-[44px] -my-1 pl-2"
+            title="Voir les 5 dernières courses"
+            aria-expanded={expanded}
+          >
+            <span className="font-bold gold-text text-base leading-none">{fmtCote(p.cote)}</span>
+            <CoteMove mv={mv} />
+            <span className="text-[11px] text-muted mt-1 whitespace-nowrap">{expanded ? 'Replier ▴' : 'Détails ▾'}</span>
+          </button>
+        </div>
+        <PartantChips ins={ins} cond={cond} outlook={outlook} eqNote={eqNote} className="mt-2" />
+      </div>
+      {expanded && (
+        <div className="px-3 pb-3 pt-3 bg-page/50 border-t border-line">
+          <PartantExpanded p={p} ctx={ctx} cond={cond} perfs={perfs} ins={ins} eqNote={eqNote} />
+        </div>
+      )}
+    </li>
   )
 }
 
