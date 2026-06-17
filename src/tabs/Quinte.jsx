@@ -66,7 +66,7 @@ export default function Quinte() {
       )}
       {course && (
         <>
-          <CourseHeader course={course} onOpen={() => openCourse(course)} />
+          <CourseHeader course={course} onOpen={() => openCourse({ ...course, pmuDate, heure: course.heureDepart })} />
           <QuinteModel pmuDate={pmuDate} course={course} model={model} openHorse={openHorse} />
         </>
       )}

@@ -131,11 +131,21 @@ app.get('/api/engagements/:date', async (req, res) => {
             R: r.numOfficiel, C: c.numOrdre, hippodrome: hippo,
             heure: c.heureDepart || null, discipline: c.specialite || c.discipline || '',
             libelle: c.libelle || '', partants: parts.length,
+            statut: c.statut || '', // statut course PMU (ex. ARRIVEE_DEFINITIVE) pour le libellé d'état
           }
           for (const p of parts) {
             const nom = (p.nom || '').toUpperCase().trim()
             if (!nom) continue
-            ;(index[nom] ||= []).push(ctx)
+            // On enrichit avec les infos du partant (numéro, casaque, jockey, entraîneur)
+            // pour que le panneau « suivis » affiche une carte complète sans re-fetch.
+            ;(index[nom] ||= []).push({
+              ...ctx,
+              num: p.numPmu ?? p.numero ?? null,
+              jockey: p.driver || p.jockey || '',
+              entraineur: p.entraineur || '',
+              casaque: p.urlCasaque || '',
+              nonPartant: p.statut === 'NON_PARTANT',
+            })
           }
         }
       }

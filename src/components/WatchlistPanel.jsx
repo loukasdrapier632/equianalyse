@@ -1,24 +1,30 @@
-// Panneau latéral "Mes chevaux suivis".
+// Panneau latéral « Mes chevaux suivis » — vue façon Equidia : onglets par jour
+// (Aujourd'hui / Demain / Après-demain), engagements groupés par course, cartes
+// cheval (numéro + casaque + jockey/entraîneur + notes) avec accès fiche & résultats.
+// Un mode « gestion » liste tous les suivis (forme + retrait). 100 % données réelles.
 import { useEffect, useState } from 'react'
-import { followedHorses, onWatchlistChange, toggleFollow } from '../services/watchlist.js'
+import { followedHorses, onWatchlistChange, toggleFollow, getNotes } from '../services/watchlist.js'
 import { getHorse, onDbChange } from '../services/horsesDB.js'
 import { findUpcomingEngagements } from '../services/engagements.js'
-import { fromPmuDate, hhmm } from '../utils/dates.js'
+import { fromPmuDate, hhmm, raceStatus } from '../utils/dates.js'
 import { useApp } from './AppContext.jsx'
-import { EmptyState, Spinner } from './ui.jsx'
+import { EmptyState, Spinner, Casaque } from './ui.jsx'
 
-const DAYS = 3 // horizon de recherche des engagements (aujourd'hui + 2 jours)
+const DAYS = 3
+const DAY = 864e5
 const K = (n) => (n || '').toUpperCase().trim()
+const DAY_TABS = ["Aujourd'hui", 'Demain', 'Après-demain']
 const todayMidnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d }
 
-// prochaineCourse encore à venir ? (date PMU >= aujourd'hui). Évite d'afficher comme
-// « prochaine » une course déjà disputée (la donnée passive n'est pas toujours nettoyée).
-function upcoming(pc) {
-  if (!pc?.date) return false
-  try { return fromPmuDate(pc.date) >= todayMidnight() } catch { return false }
+// Libellé d'état d'une course (2 lignes possibles) à partir du statut PMU + l'heure.
+function statusLines(e) {
+  if (/DEFINITIF|DEFINITIVE/.test(e.statut || '')) return ['Arrivée', 'Définitive']
+  const fini = /ARRIVEE|FIN_COURSE|RESULTAT/.test(e.statut || '')
+  const s = raceStatus(e.heure, fini)
+  if (s === 'terminee') return ['Arrivée', '']
+  if (s === 'encours') return ['En cours', '']
+  return ['À venir', '']
 }
-
-const dayLabel = (pmu) => fromPmuDate(pmu).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })
 
 const posColor = (p) =>
   p == null ? 'bg-page text-muted border border-line'
@@ -26,7 +32,7 @@ const posColor = (p) =>
     : p <= 3 ? 'bg-gold text-ink'
     : 'bg-page text-muted border border-line'
 
-// Pastilles de forme : dernières positions réelles (plus récente à gauche).
+// Pastilles de forme : dernières positions réelles (la plus récente à gauche).
 function FormDots({ courses }) {
   const last = (courses || []).slice(0, 6)
   if (!last.length) return null
@@ -43,176 +49,236 @@ function FormDots({ courses }) {
 
 export default function WatchlistPanel() {
   const { watchlistOpen, setWatchlistOpen, openHorse, openCourse } = useApp()
-  const [sort, setSort] = useState('course')
-  const [q, setQ] = useState('')             // filtre de recherche par nom
-  const [eng, setEng] = useState(null)       // { NOM: [engagements] } après recherche
-  const [engBusy, setEngBusy] = useState(false)
-  const [engMsg, setEngMsg] = useState('')
+  const [mode, setMode] = useState('engagements') // 'engagements' | 'manage'
+  const [day, setDay] = useState(0)
+  const [eng, setEng] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
   const [, force] = useState(0)
+
   useEffect(() => {
-    const off1 = onWatchlistChange(() => force((x) => x + 1))
-    const off2 = onDbChange(() => force((x) => x + 1))
-    return () => { off1(); off2() }
+    const o1 = onWatchlistChange(() => force((x) => x + 1))
+    const o2 = onDbChange(() => force((x) => x + 1))
+    return () => { o1(); o2() }
   }, [])
+
+  const load = async () => {
+    const names = followedHorses().map((w) => w.nom)
+    if (!names.length) { setEng({}); return }
+    setBusy(true)
+    try {
+      const r = await findUpcomingEngagements(names, DAYS, (i, t) => setMsg(`Jour ${i}/${t}…`))
+      setEng(r)
+    } finally { setBusy(false); setMsg('') }
+  }
+
+  // Chargement auto des engagements à l'ouverture du panneau (cache 3 h côté client).
+  useEffect(() => {
+    if (watchlistOpen && eng == null && !busy) load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watchlistOpen])
 
   if (!watchlistOpen) return null
 
-  const searchEngagements = async () => {
-    setEngBusy(true)
-    try {
-      const names = followedHorses().map((w) => w.nom)
-      const r = await findUpcomingEngagements(names, DAYS, (i, t) => setEngMsg(`Jour ${i}/${t}…`))
-      setEng(r)
-    } finally {
-      setEngBusy(false)
-      setEngMsg('')
+  const horses = followedHorses()
+  const dayBase = todayMidnight().getTime()
+  const offsetOf = (pmu) => { try { return Math.round((fromPmuDate(pmu).getTime() - dayBase) / DAY) } catch { return -1 } }
+
+  // Tous les engagements à plat, enrichis du nom d'affichage du cheval suivi.
+  const all = horses.flatMap((w) => (eng?.[K(w.nom)] || []).map((e) => ({ ...e, nom: w.nom })))
+  const byDay = [[], [], []]
+  for (const e of all) { const o = offsetOf(e.date); if (o >= 0 && o < DAYS) byDay[o].push(e) }
+
+  // Jour sélectionné : regroupement par course (R-C), trié par heure de départ.
+  const groups = []
+  const gmap = new Map()
+  byDay[day].sort((a, b) => (a.heure || 0) - (b.heure || 0))
+  for (const e of byDay[day]) {
+    const key = `${e.R}-${e.C}`
+    if (!gmap.has(key)) {
+      const g = { key, R: e.R, C: e.C, hippodrome: e.hippodrome, libelle: e.libelle, heure: e.heure, statut: e.statut, horses: [] }
+      gmap.set(key, g); groups.push(g)
     }
+    gmap.get(key).horses.push(e)
   }
 
-  const horses = followedHorses().map((w) => {
-    const mem = getHorse(w.nom)
-    const found = eng?.[K(w.nom)]
-    const ups = found && found.length ? found : (upcoming(mem?.prochaineCourse) ? [mem.prochaineCourse] : [])
-    return { ...w, mem, ups, next: ups[0] || null }
-  })
-  const byName = (a, b) => (a.nom || '').localeCompare(b.nom || '')
-  horses.sort((a, b) => {
-    if (sort === 'nom') return byName(a, b)
-    if (sort === 'ajout') return (b.addedAt || '').localeCompare(a.addedAt || '')
-    if (a.next && b.next) return (fromPmuDate(a.next.date) - fromPmuDate(b.next.date)) || ((a.next.heure || 0) - (b.next.heure || 0)) || byName(a, b)
-    if (a.next) return -1
-    if (b.next) return 1
-    return byName(a, b)
-  })
-  const nbNext = horses.filter((h) => h.next).length
-  const needle = q.trim().toUpperCase()
-  const shown = needle ? horses.filter((h) => K(h.nom).includes(needle)) : horses
-
-  // Récap chronologique de tous les engagements trouvés.
-  const engList = horses
-    .flatMap((h) => h.ups.map((e) => ({ nom: h.nom, e })))
-    .sort((a, b) => (fromPmuDate(a.e.date) - fromPmuDate(b.e.date)) || ((a.e.heure || 0) - (b.e.heure || 0)))
-
-  const goCourse = (pc) => {
+  const goHorse = (nom) => { setWatchlistOpen(false); openHorse(nom) }
+  const goCourse = (e) => {
     setWatchlistOpen(false)
-    openCourse({ pmuDate: pc.date, R: pc.R, C: pc.C, hippodrome: pc.hippodrome, heure: pc.heure })
+    openCourse({ pmuDate: e.date, R: e.R, C: e.C, hippodrome: e.hippodrome, heure: e.heure, libelle: e.libelle, discipline: e.discipline })
   }
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" onClick={() => setWatchlistOpen(false)}>
       <div className="absolute inset-0 bg-ink/30" />
       <aside className="relative w-full max-w-sm bg-surface h-full shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="banner-green px-4 py-3 flex items-center justify-between">
-          <h2 className="heading text-lg">
-            🔖 Mes chevaux suivis {horses.length > 0 && <span className="text-white/70 text-sm">({horses.length})</span>}
+        <div className="px-4 py-3 flex items-center justify-between border-b border-line">
+          <h2 className="heading text-lg text-green-deep">
+            Mes chevaux suivis {horses.length > 0 && <span className="text-muted text-sm">({horses.length})</span>}
           </h2>
-          <button onClick={() => setWatchlistOpen(false)} className="text-white/80 hover:text-white text-xl">✕</button>
-        </div>
-
-        {/* Recherche des engagements à venir (à la demande) */}
-        {horses.length > 0 && (
-          <div className="px-4 py-2 border-b border-line">
-            <button onClick={searchEngagements} disabled={engBusy} className="btn-green text-sm w-full disabled:opacity-60">
-              {engBusy ? `Recherche… ${engMsg}` : '🔎 Chercher leurs courses des prochains jours'}
-            </button>
-            {engBusy && <div className="mt-2"><Spinner label="Scan des partants PMU (peut prendre ~1 min la 1ʳᵉ fois)…" /></div>}
-            {eng && !engBusy && (
-              <p className="text-[11px] text-muted mt-1">
-                {engList.length
-                  ? `${engList.length} engagement${engList.length > 1 ? 's' : ''} trouvé${engList.length > 1 ? 's' : ''} sur ${DAYS} jours.`
-                  : `Aucun de tes suivis n'est engagé dans les ${DAYS} prochains jours (partants déclarés).`}
-              </p>
+          <div className="flex items-center gap-2">
+            {mode === 'engagements' && (
+              <button onClick={load} disabled={busy} className="text-muted hover:text-green text-lg disabled:opacity-40" title="Rafraîchir les engagements">↻</button>
             )}
+            <button onClick={() => setWatchlistOpen(false)} className="text-muted hover:text-ink text-xl">✕</button>
           </div>
-        )}
-
-        {/* Récap chronologique des engagements */}
-        {eng && engList.length > 0 && (
-          <div className="px-4 py-2 border-b border-line bg-green-soft/40">
-            <div className="text-xs font-semibold text-green-deep uppercase mb-1">📅 À venir</div>
-            <ul className="space-y-1">
-              {engList.map(({ nom, e }, i) => (
-                <li key={`${nom}-${e.date}-${e.R}-${e.C}-${i}`} className="text-xs">
-                  <button onClick={() => goCourse(e)} className="text-left hover:underline">
-                    <span className="font-semibold text-green-deep">{dayLabel(e.date)}</span>
-                    {e.heure ? ` ${hhmm(e.heure)}` : ''} · <span className="font-semibold">{nom}</span> — R{e.R}C{e.C} {e.hippodrome} →
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {nbNext > 0 && !eng && (
-          <div className="px-4 py-1.5 bg-green-soft/60 text-green-deep text-xs font-semibold border-b border-line">
-            🏇 {nbNext} engagé{nbNext > 1 ? 's' : ''} connu{nbNext > 1 ? 's' : ''} à venir · lance la recherche pour les trouver tous
-          </div>
-        )}
-
-        {horses.length > 0 && (
-          <div className="px-4 pt-2">
-            <div className="relative">
-              <input
-                type="text"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Rechercher un cheval suivi…"
-                className="input text-sm pr-7"
-              />
-              {q && (
-                <button onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-ink" title="Effacer">✕</button>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="px-4 py-2 flex gap-1.5 border-b border-line text-xs">
-          {[['course', 'Prochaine course'], ['nom', 'Nom'], ['ajout', "Date d'ajout"]].map(([k, l]) => (
-            <button key={k} onClick={() => setSort(k)} className={`chip border ${sort === k ? 'bg-green text-white border-green' : 'border-line text-muted'}`}>{l}</button>
-          ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          {!horses.length && <EmptyState icon="⭐" title="Aucun cheval suivi" hint="Cliquez sur l'étoile à côté d'un nom de cheval." />}
-          {horses.length > 0 && !shown.length && (
-            <p className="text-sm text-muted text-center py-4">Aucun cheval suivi ne correspond à « {q} ».</p>
-          )}
-          {shown.map((h) => {
-            const last = h.mem?.coursesConnues?.[0]
-            return (
-              <div key={h.nom} className={`card border-l-4 p-3 ${h.next ? 'border-l-green' : 'border-l-gold'}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <button onClick={() => { setWatchlistOpen(false); openHorse(h.nom) }} className="font-bold hover:text-green hover:underline text-left truncate">
-                    ★ {h.nom}
-                  </button>
-                  <button onClick={() => toggleFollow(h.nom)} className="text-xs text-rose-600 hover:underline shrink-0">Retirer</button>
-                </div>
-                <FormDots courses={h.mem?.coursesConnues} />
-                <div className="text-xs text-muted mt-1 space-y-0.5">
-                  {h.mem?.entraineur && <div>Entraîneur : {h.mem.entraineur}</div>}
-                  {last?.position != null && (
-                    <div>
-                      Dernier : {last.position === 1 ? '1er' : last.position + 'e'}
-                      {last.hippodrome ? ` · ${last.hippodrome}` : ''}
-                      {last.date ? ` · ${fromPmuDate(last.date).toLocaleDateString('fr-FR')}` : ''}
+        {mode === 'engagements' ? (
+          <>
+            {/* Onglets jours */}
+            <div className="flex border-b border-line">
+              {DAY_TABS.map((label, i) => (
+                <button
+                  key={i}
+                  onClick={() => setDay(i)}
+                  className={`flex-1 py-2.5 text-center border-b-2 transition ${
+                    day === i ? 'border-green text-green-deep' : 'border-transparent text-muted hover:text-green'
+                  }`}
+                >
+                  <div className="text-sm font-semibold leading-tight">{label}</div>
+                  <div className="text-xs">({byDay[i].length})</div>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3">
+              {!horses.length && (
+                <EmptyState icon="⭐" title="Aucun cheval suivi" hint="Cliquez sur l'étoile à côté d'un nom de cheval pour le suivre." />
+              )}
+              {horses.length > 0 && busy && eng == null && (
+                <Spinner label={`Scan des partants PMU… ${msg} (peut prendre ~1 min la 1ʳᵉ fois)`} />
+              )}
+              {horses.length > 0 && eng != null && !groups.length && (
+                <p className="text-sm text-muted text-center py-8">
+                  Aucun de tes suivis n'est engagé {day === 0 ? "aujourd'hui" : day === 1 ? 'demain' : 'après-demain'}.
+                </p>
+              )}
+              {groups.map((g) => {
+                const [l1, l2] = statusLines(g)
+                return (
+                  <div key={g.key} className="mb-4">
+                    <div className="flex items-baseline justify-between gap-2 px-1 pb-2">
+                      <span className="heading text-sm font-semibold text-ink truncate">
+                        R{g.R}C{g.C} · {g.hippodrome}
+                      </span>
+                      <span className="text-right text-xs text-green-deep leading-tight shrink-0">
+                        {hhmm(g.heure)} - {l1}{l2 && <><br />{l2}</>}
+                      </span>
                     </div>
-                  )}
-                  {h.next ? (
-                    <button onClick={() => goCourse(h.next)} className="text-green font-semibold hover:underline text-left">
-                      Prochaine : {dayLabel(h.next.date)}{h.next.heure ? ` ${hhmm(h.next.heure)}` : ''} · R{h.next.R}C{h.next.C} {h.next.hippodrome} →
-                    </button>
-                  ) : eng ? (
-                    <div className="text-muted/70">Pas engagé dans les {DAYS} prochains jours</div>
-                  ) : (
-                    <div className="text-muted/70">Course à venir inconnue (lance la recherche)</div>
-                  )}
-                  {h.notes?.[0] && <div className="italic truncate">« {h.notes[0].text} »</div>}
-                </div>
-              </div>
-            )
-          })}
+                    {g.horses.map((e) => (
+                      <EngagementCard key={`${g.key}-${e.nom}`} e={e} onHorse={goHorse} onCourse={goCourse} />
+                    ))}
+                  </div>
+                )
+              })}
+            </div>
+          </>
+        ) : (
+          <ManageList horses={horses} onHorse={goHorse} />
+        )}
+
+        <div className="p-3 border-t border-line">
+          <button
+            onClick={() => setMode((m) => (m === 'manage' ? 'engagements' : 'manage'))}
+            className="w-full rounded-full bg-green-deep text-white font-semibold py-3 hover:brightness-110 transition"
+          >
+            {mode === 'manage' ? '← Retour aux engagements' : 'Gérer tous mes chevaux suivis'}
+          </button>
         </div>
       </aside>
+    </div>
+  )
+}
+
+// Carte d'un engagement : numéro + casaque, nom, jockey/entraîneur, notes,
+// puis boutons Fiche cheval / Résultats. Façon programme Equidia.
+function EngagementCard({ e, onHorse, onCourse }) {
+  const nbNotes = getNotes(e.nom).length
+  const struck = e.nonPartant ? 'line-through opacity-60' : ''
+  return (
+    <div className="card p-3 mb-3">
+      <div className="flex items-start gap-3">
+        <div className="flex flex-col items-center gap-1.5 w-10 shrink-0">
+          <span className={`inline-flex h-9 w-9 items-center justify-center rounded-lg bg-page text-ink font-bold italic ${struck}`}>
+            {e.num ?? '—'}
+          </span>
+          <Casaque url={e.casaque} alt={`Casaque ${e.nom}`} size="h-7 w-7" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <button onClick={() => onHorse(e.nom)} className={`font-bold text-ink hover:text-green hover:underline text-left truncate block ${struck}`}>
+            {e.nom}
+          </button>
+          <div className="text-xs text-muted truncate mt-0.5">
+            {e.jockey || '—'} / {e.entraineur || '—'}
+          </div>
+          {nbNotes > 0 && (
+            <button onClick={() => onHorse(e.nom)} className="text-xs text-green hover:underline inline-flex items-center gap-1 mt-1">
+              📝 {nbNotes} note{nbNotes > 1 ? 's' : ''}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2 mt-3">
+        <button
+          onClick={() => onHorse(e.nom)}
+          className="rounded-lg border border-green/40 text-green-deep font-semibold py-2 text-sm hover:bg-green-soft transition"
+        >
+          Fiche cheval
+        </button>
+        <button
+          onClick={() => onCourse(e)}
+          className="rounded-lg border border-green/40 text-green-deep font-semibold py-2 text-sm hover:bg-green-soft transition"
+        >
+          Résultats
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// Mode gestion : liste de tous les chevaux suivis (forme + retrait + filtre).
+function ManageList({ horses, onHorse }) {
+  const [q, setQ] = useState('')
+  const needle = q.trim().toUpperCase()
+  const shown = needle ? horses.filter((h) => K(h.nom).includes(needle)) : horses
+  return (
+    <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      {horses.length > 0 && (
+        <div className="relative mb-1">
+          <input
+            type="text"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Rechercher un cheval suivi…"
+            className="input text-sm pr-7"
+          />
+          {q && <button onClick={() => setQ('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-ink" title="Effacer">✕</button>}
+        </div>
+      )}
+      {!horses.length && <EmptyState icon="⭐" title="Aucun cheval suivi" hint="Cliquez sur l'étoile à côté d'un nom de cheval." />}
+      {horses.length > 0 && !shown.length && (
+        <p className="text-sm text-muted text-center py-4">Aucun cheval suivi ne correspond à « {q} ».</p>
+      )}
+      {shown.map((h) => {
+        const mem = getHorse(h.nom)
+        const nbNotes = getNotes(h.nom).length
+        return (
+          <div key={h.nom} className="card p-3">
+            <div className="flex items-center justify-between gap-2">
+              <button onClick={() => onHorse(h.nom)} className="font-bold hover:text-green hover:underline text-left truncate">
+                ★ {h.nom}
+              </button>
+              <button onClick={() => toggleFollow(h.nom)} className="text-xs text-rose-600 hover:underline shrink-0">Retirer</button>
+            </div>
+            <FormDots courses={mem?.coursesConnues} />
+            <div className="text-xs text-muted mt-1 space-y-0.5">
+              {mem?.entraineur && <div>Entraîneur : {mem.entraineur}</div>}
+              {nbNotes > 0 && <div>{nbNotes} note{nbNotes > 1 ? 's' : ''}</div>}
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }

@@ -15,7 +15,7 @@ function hash(s) {
 }
 
 async function fetchDay(date, names) {
-  const key = `engag:${date}:${hash([...names].sort().join('|'))}`
+  const key = `engag:v2:${date}:${hash([...names].sort().join('|'))}`
   const hit = cacheGet(key)
   if (hit) return hit
   try {
@@ -30,8 +30,10 @@ async function fetchDay(date, names) {
 }
 
 // Cherche, sur `days` jours (aujourd'hui inclus), les engagements des `names`.
-// onProgress(jour, total) pour l'UI. Renvoie { NOM: [{date, R, C, hippodrome, heure, discipline, libelle, partants}] }
-// trié chronologiquement ; aujourd'hui, les courses déjà parties sont exclues.
+// onProgress(jour, total) pour l'UI. Renvoie
+// { NOM: [{date, R, C, hippodrome, heure, discipline, libelle, partants, statut, num, jockey, entraineur, casaque}] }
+// trié chronologiquement. Toutes les courses du jour sont incluses (y compris déjà
+// courues) : le panneau « suivis » affiche aussi les arrivées + un bouton Résultats.
 export async function findUpcomingEngagements(names, days = 3, onProgress) {
   const want = [...new Set((names || []).map(K).filter(Boolean))]
   if (!want.size) return {}
@@ -43,7 +45,6 @@ export async function findUpcomingEngagements(names, days = 3, onProgress) {
     const { index = {} } = await fetchDay(date, want)
     for (const nom of Object.keys(index)) {
       for (const e of index[nom]) {
-        if (off === 0 && e.heure && e.heure < now) continue // aujourd'hui : déjà couru
         ;(result[nom] ||= []).push({ ...e, date })
       }
     }

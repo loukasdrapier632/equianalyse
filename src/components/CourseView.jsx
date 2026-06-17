@@ -20,7 +20,7 @@ import { Spinner, ErrorBanner, HorseName, FollowStar, PosBadge, StatusChip, Casa
 import { OddsSparkline } from './charts.jsx'
 import RaceRating from './RaceRating.jsx'
 import { CourseCordesInner } from './CordesPanel.jsx'
-import PastRaceField from './PastRaceField.jsx'
+import RaceHistory from './RaceHistory.jsx'
 import CourseSummary from './CourseSummary.jsx'
 
 // Clé de comparaison souple d'un nom de jockey (accents/casse/ponctuation ignorés).
@@ -205,7 +205,8 @@ export default function CourseView({ course }) {
   }, { replace: true })
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col lg:flex-row gap-4 items-start">
+      <div className="flex-1 min-w-0 space-y-4">
       <div className="card overflow-hidden">
         <div className="banner-green px-4 py-3">
           <div className="flex items-center gap-3 flex-wrap">
@@ -273,15 +274,18 @@ export default function CourseView({ course }) {
                 <table className="w-full mt-2">
                   <thead>
                     <tr>
-                      <th className="th w-10">N°</th>
-                      <th className="th">Cheval</th>
-                      <th className="th hidden sm:table-cell">Jockey</th>
-                      <th className="th hidden md:table-cell">Entraîneur</th>
-                      <th className="th hidden md:table-cell">Poids</th>
-                      {hasValeur && <th className="th hidden md:table-cell" title="Valeur handicap (rating PMU)">Valeur</th>}
+                      <th className="th w-16">N°</th>
+                      <th className="th">
+                        Cheval
+                        <span className="block font-normal normal-case text-[10px] text-muted">Jockey / Entraîneur</span>
+                      </th>
+                      <th className="th hidden sm:table-cell text-center">Sexe<br />Âge</th>
                       <th className="th hidden sm:table-cell">Corde</th>
+                      <th className="th hidden md:table-cell" title="Valeur handicap (rating PMU) / poids porté">
+                        {hasValeur ? <>Val.&nbsp;Hand.<br />Poids</> : 'Poids'}
+                      </th>
+                      <th className="th hidden lg:table-cell">Dernières<br />Perfs.</th>
                       <th className="th">Cote</th>
-                      <th className="th hidden lg:table-cell">Musique</th>
                       <th className="th w-8"></th>
                     </tr>
                   </thead>
@@ -334,7 +338,79 @@ export default function CourseView({ course }) {
       {status === 'terminee' && (
         <RaceRating pmuDate={pmuDate} R={R} C={C} hippodrome={course.hippodrome} libelle={course.libelle} />
       )}
+      </div>
+
+      <ReunionSidebar siblings={siblings} R={R} C={C} hippodrome={course.hippodrome} onSelect={goTo} />
     </div>
+  )
+}
+
+// Badges de pari / catégorie d'une course (Quinté+, Quarté+, Pick5, Groupe, Listed),
+// déduits des champs PMU réels (paris[].codePari + categorieParticularite).
+function courseBadges(c) {
+  const out = []
+  const cat = prettyCategorie(c.categorieParticularite)
+  if (cat && /Groupe|Listed/.test(cat)) out.push({ label: cat, cls: 'bg-green-soft text-green' })
+  const paris = (c.paris || []).map((p) => p?.codePari || p?.typePari || '')
+  const has = (re) => paris.some((p) => re.test(p))
+  if (has(/QUINTE/)) out.push({ label: 'Quinté+', cls: 'bg-gold text-ink font-semibold' })
+  if (has(/QUARTE/)) out.push({ label: 'Quarté+', cls: 'bg-gold-soft text-gold-deep' })
+  if (has(/PICK5|PICK_5/)) out.push({ label: 'P5', cls: 'bg-gold-soft text-gold-deep' })
+  return out
+}
+
+// Sidebar « programme de la réunion » (façon Equidia) : toutes les courses R{R},
+// avec heure, profil, partants et badges de pari. La course courante est surlignée.
+function ReunionSidebar({ siblings, R, C, hippodrome, onSelect }) {
+  if (!siblings?.length) return null
+  return (
+    <aside className="w-full lg:w-[330px] shrink-0 lg:sticky lg:top-4">
+      <div className="card overflow-hidden">
+        <div className="banner-green px-4 py-2.5 flex items-baseline gap-2">
+          <span className="heading text-base font-semibold">R{R}</span>
+          <span className="heading text-base truncate">{hippodrome}</span>
+          <span className="text-white/70 text-xs ml-auto whitespace-nowrap">{siblings.length} courses</span>
+        </div>
+        <ul className="divide-y divide-line max-h-[78vh] overflow-y-auto">
+          {siblings.map((s) => {
+            const status = raceStatus(s.heureDepart, !!s.ordreArrivee)
+            const active = s.C === C
+            const badges = courseBadges(s)
+            return (
+              <li key={s.C}>
+                <button
+                  onClick={() => !active && onSelect(s)}
+                  className={`w-full text-left px-3 py-2.5 flex gap-2.5 transition ${
+                    active ? 'bg-green-soft' : 'hover:bg-green-soft/50'
+                  } ${status === 'terminee' && !active ? 'opacity-55 hover:opacity-100' : ''}`}
+                >
+                  <span className={`heading text-sm font-bold shrink-0 w-9 ${active ? 'text-green-deep' : 'text-green'}`}>
+                    R{R}<br />C{s.C}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-semibold text-sm truncate flex-1">{s.libelle}</span>
+                      <span className="text-xs font-semibold gold-text shrink-0">{hhmm(s.heureDepart)}</span>
+                    </div>
+                    <div className="text-[11px] text-muted mt-0.5">
+                      {disciplineLabel(s.discipline)} · {metres(s.distance)}
+                      {s.nombreDeclaresPartants ? ` · ${s.nombreDeclaresPartants} partants` : ''}
+                    </div>
+                    {badges.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {badges.map((b) => (
+                          <span key={b.label} className={`chip text-[10px] ${b.cls}`}>{b.label}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    </aside>
   )
 }
 
@@ -489,49 +565,55 @@ function PartantRow({ p, ctx, perfs, bzh, cond, hasValeur, decharge, outlook, so
   const jkProps = soloJockey
     ? { className: 'text-rose-600 font-semibold', title: 'Ce jockey ne monte qu’une seule fois sur la réunion' }
     : {}
-  const nCols = 9 + (hasValeur ? 1 : 0)
+  const nCols = 8
   return (
     <>
       <tr className={`${p.nonPartant ? 'opacity-40 line-through' : ''} hover:bg-green-soft/40`}>
-        <td className="td"><span className="num-badge">{p.num}</span></td>
         <td className="td">
-          <span className="inline-flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5">
+            <span className="num-badge">{p.num}</span>
             <Casaque url={p.casaque} alt={`Casaque ${p.nom}`} />
+          </div>
+        </td>
+        <td className="td">
+          <div className="inline-flex items-center gap-1.5 flex-wrap">
             <FollowStar nom={p.nom} size="text-base" />
-            <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: horseCtx })} />
-            <PartantChips ins={ins} cond={cond} outlook={outlook} eqNote={eqNote} />
-          </span>
+            <HorseName nom={p.nom} onClick={() => openHorse(p.nom, { perfCtx: horseCtx })} className="uppercase tracking-tight" />
+          </div>
+          <div className="text-xs text-muted mt-0.5">
+            <PersonName nom={p.jockey} kind="jockey" {...jkProps} />
+            <span className="mx-1 text-line">/</span>
+            <PersonName nom={p.entraineur} kind="entraineur" />
+          </div>
+          <PartantChips ins={ins} cond={cond} outlook={outlook} eqNote={eqNote} className="mt-1" />
         </td>
-        <td className="td hidden sm:table-cell text-sm">
-          <PersonName nom={p.jockey} kind="jockey" {...jkProps} />
+        <td className="td hidden sm:table-cell text-center text-sm whitespace-nowrap leading-tight">
+          {p.sexe || '—'}<br /><span className="text-muted">{p.age ?? ''}</span>
         </td>
-        <td className="td hidden md:table-cell text-sm text-muted">
-          <PersonName nom={p.entraineur} kind="entraineur" />
-        </td>
-        <td className="td hidden md:table-cell text-sm whitespace-nowrap">
-          {p.poids != null ? p.poids + ' kg' : '—'}
-          {decharge && (
-            <span
-              className="chip bg-gold-soft text-gold-deep text-[10px] ml-1"
-              title={`Décharge de ${String(decharge).replace('.', ',')} kg (réduction de poids accordée au jockey/apprenti), déduite des valeurs handicap`}
-            >
-              −{String(decharge).replace('.', ',')}
-            </span>
-          )}
-        </td>
-        {hasValeur && (
-          <td className="td hidden md:table-cell text-sm">
-            {p.valeur != null ? <span className="font-semibold">{String(p.valeur).replace('.', ',')}</span> : '—'}
-          </td>
-        )}
         <td className="td hidden sm:table-cell text-sm">{p.corde ?? '—'}</td>
+        <td className="td hidden md:table-cell text-sm whitespace-nowrap leading-tight">
+          {hasValeur && (
+            <div className="font-semibold">{p.valeur != null ? String(p.valeur).replace('.', ',') : '—'}</div>
+          )}
+          <div className={hasValeur ? 'text-muted' : ''}>
+            {p.poids != null ? p.poids + ' kg' : '—'}
+            {decharge && (
+              <span
+                className="chip bg-gold-soft text-gold-deep text-[10px] ml-1"
+                title={`Décharge de ${String(decharge).replace('.', ',')} kg (réduction de poids accordée au jockey/apprenti), déduite des valeurs handicap`}
+              >
+                −{String(decharge).replace('.', ',')}
+              </span>
+            )}
+          </div>
+        </td>
+        <td className="td hidden lg:table-cell text-xs text-muted font-mono">{p.musique}</td>
         <td className="td">
           <div className="flex items-center gap-1.5">
             <span className="font-bold gold-text">{fmtCote(p.cote)}</span>
             <CoteMove mv={mv} />
           </div>
         </td>
-        <td className="td hidden lg:table-cell text-xs text-muted font-mono">{p.musique}</td>
         <td className="td">
           <button onClick={onExpand} className="text-muted hover:text-green" title="5 dernières courses">
             {expanded ? '▴' : '▾'}
@@ -868,66 +950,19 @@ function PersonRank({ title, rows, kind }) {
   )
 }
 
-// Liste des dernières courses du cheval ; un clic ouvre la PAGE COMPLÈTE de cette
-// course (même vue que depuis l'onglet Archives), en résolvant d'abord ses R/C
-// réels (getFullPastRace). Repli sur la page d'arrivée allégée si introuvable.
+// Dernières courses du cheval, en cartes façon PMU/Equidia (5 dernières). Clic =
+// déroule l'arrivée complète en place ; bouton = page complète de la course.
 function LastRaces({ history, perfsLoaded, nom }) {
-  const { openCourse, openArchivedRace } = useApp()
-  const [loadingId, setLoadingId] = useState(null)
-  const [expandedId, setExpandedId] = useState(null) // course dépliée en ligne (aperçu)
-  if (!perfsLoaded) return <Spinner label="Performances…" />
-  if (!history?.length) return <div className="text-sm text-muted py-2">Aucune performance détaillée publiée par PMU pour ce cheval.</div>
-
-  const goRace = async (h) => {
-    setLoadingId(h.id)
-    try {
-      const res = await getFullPastRace(h)
-      if (res?.ref) {
-        openCourse({
-          pmuDate: res.ref.pmuDate, R: res.ref.R, C: res.ref.C,
-          hippodrome: h.hippodrome, libelle: h.nomPrix, discipline: h.discipline, distance: h.distance,
-        })
-      } else {
-        openArchivedRace(h, nom) // repli : page arrivée (course introuvable au programme)
-      }
-    } finally {
-      setLoadingId(null)
-    }
-  }
-
   return (
     <div className="py-1">
-      <div className="text-xs font-semibold text-muted uppercase mb-1">5 dernières courses · clic = page · ▾ = aperçu</div>
-      <ul className="space-y-1">
-        {history.slice(0, 5).map((h) => (
-          <li key={h.id}>
-            <div className="w-full flex items-center gap-2 text-sm rounded px-2 py-1 hover:bg-surface">
-              <button
-                onClick={() => goRace(h)}
-                disabled={loadingId === h.id}
-                className="flex-1 flex items-center gap-2 text-left disabled:opacity-60"
-                title="Ouvrir la page complète de la course"
-              >
-                <span className="text-muted text-xs w-20">{h.date}</span>
-                <PosBadge pos={h.position} />
-                <span className="flex-1 truncate">{h.hippodrome} · {h.type} · {h.distance ? h.distance + ' m' : ''}</span>
-                <span className="text-xs text-muted">{h.ecart}</span>
-                <span className="text-muted text-xs w-3">{loadingId === h.id ? '…' : '→'}</span>
-              </button>
-              <button
-                onClick={() => setExpandedId((id) => (id === h.id ? null : h.id))}
-                className="text-muted hover:text-green px-1 shrink-0"
-                title={expandedId === h.id ? 'Replier l’aperçu' : 'Dérouler l’arrivée ici'}
-              >{expandedId === h.id ? '▴' : '▾'}</button>
-            </div>
-            {expandedId === h.id && (
-              <div className="mt-1 mb-2 px-1">
-                <PastRaceField race={h} highlight={nom} />
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
+      <div className="text-xs font-semibold text-muted uppercase mb-2">Dernières courses</div>
+      <RaceHistory
+        hist={history}
+        nom={nom}
+        loading={!perfsLoaded}
+        limit={5}
+        emptyHint="Aucune performance détaillée publiée par PMU pour ce cheval."
+      />
     </div>
   )
 }
