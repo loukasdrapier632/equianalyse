@@ -51,3 +51,28 @@ export async function findUpcomingEngagements(names, days = 3, onProgress) {
   }
   return result
 }
+
+// Engagements à venir DÉCLARÉS d'un cheval, depuis France Galop (galop uniquement).
+// 1 seule requête (la fiche cheval FG embarque le tableau) → léger, auto-chargeable.
+// annee (naissance) / sexe servent à désambiguïser les homonymes. Cache client 3 h.
+// Renvoie { available, found, fgNom, engagements:[{date, hippodrome, prix, prixUrl,
+// statut, clotSuiv1, clotSuiv2, dateClot, monte}] } ou { available:false } si KO.
+export async function fgHorseEngagements(nom, { annee, sexe } = {}) {
+  const clean = (nom || '').trim()
+  if (clean.length < 2) return { available: false }
+  const key = `fgeng:${clean.toUpperCase()}:${annee || ''}:${sexe || ''}`
+  const hit = cacheGet(key)
+  if (hit) return hit
+  try {
+    const qs = new URLSearchParams({ nom: clean })
+    if (annee) qs.set('annee', annee)
+    if (sexe) qs.set('sexe', sexe)
+    const res = await fetch(`/api/fg/engagements?${qs.toString()}`)
+    if (!res.ok) return { available: false }
+    const data = await res.json()
+    if (data.available) cacheSet(key, data, 3 * 3600e3)
+    return data
+  } catch {
+    return { available: false }
+  }
+}

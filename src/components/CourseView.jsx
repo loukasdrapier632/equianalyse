@@ -90,12 +90,17 @@ export default function CourseView({ course }) {
           pmuDate, R, C, hippodrome: course.hippodrome, heure: course.heure,
           future: raceStatus(course.heure, false) === 'avenir',
         })
-        const arr = await getOrdreArrivee(pmuDate, R, C)
-        if (dead) return
-        if (arr?.ordreArrivee?.length) {
-          const parsed = parseArrivee(arr)
-          setArrivee(parsed)
-          indexResult(normed, parsed, { pmuDate, R, C, hippodrome: course.hippodrome })
+        // Arrivée : inutile de la demander tant que la course n'est pas (au moins)
+        // en cours — c'est un aller-retour throttlé en moins sur le chemin critique,
+        // qui libère la file pour les partants de la course suivante (gain iPhone).
+        if (raceStatus(course.heure, false) !== 'avenir') {
+          const arr = await getOrdreArrivee(pmuDate, R, C)
+          if (dead) return
+          if (arr?.ordreArrivee?.length) {
+            const parsed = parseArrivee(arr)
+            setArrivee(parsed)
+            indexResult(normed, parsed, { pmuDate, R, C, hippodrome: course.hippodrome })
+          }
         }
       } catch (e) {
         if (!dead && !hadCache) setError('Erreur PMU : ' + e.message)

@@ -29,13 +29,22 @@ app.use((req, res, next) => {
 
 // --- Outils communs ----------------------------------------------------------
 
-// File d'attente par hôte : 1 requête / seconde max vers PMU.
+// File d'attente par hôte : on espace les requêtes sortantes pour ne pas se faire
+// blacklister. L'API officielle PMU Turfinfo (offline/online.turfinfo.api.pmu.fr)
+// tolère un rythme bien plus soutenu que les pages scrapées (Geny, Equidia,
+// turf.bzh, France Galop…) qui peuvent rate-limiter : on pace donc PMU à ~300 ms
+// (≈3 req/s) et on garde 1 s de prudence pour tout le reste. C'est le principal
+// levier de latence à l'ouverture d'une course (chaîne participants → arrivée →
+// enrichissement, toute sérialisée derrière cette file).
+const HOST_DELAY = { default: 1000 }
+const hostDelay = (host) => (/\.turfinfo\.api\.pmu\.fr$/.test(host) ? 300 : HOST_DELAY.default)
+
 const queues = new Map()
 function throttled(host, fn) {
   const prev = queues.get(host) || Promise.resolve()
   const next = prev
     .catch(() => {})
-    .then(() => new Promise((r) => setTimeout(r, 1000)))
+    .then(() => new Promise((r) => setTimeout(r, hostDelay(host))))
     .then(fn)
   queues.set(host, next)
   return next
@@ -906,6 +915,106 @@ app.get('/api/fg/classement/:type', async (req, res) => {
     cacheSet(cacheKey, out, 6 * 3600e3) // les classements bougent au plus une fois/jour
     res.json(out)
   } catch (e) {
+    unavailable(res, 'france-galop.com', e)
+  }
+})
+
+// --- France Galop : engagements à venir d'un cheval --------------------------
+// La fiche cheval FG (/fr/cheval/{id}) embarque le tableau « Engagements » rendu
+// côté serveur (engagements DÉCLARÉS à l'avance : statut VALABLE/PARTANT/FORFAIT…,
+// dates de clôture, monte). On retrouve l'id chiffré du cheval via la recherche
+// AJAX du site, puis on parse le tableau. Galop uniquement (FG ne couvre pas le trot).
+const fgDeent = (s) => String(s || '')
+  .replace(/&#0?39;/g, "'").replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+  .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
+const fgText = (h) => fgDeent(String(h || '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim()
+const fgNorm = (s) => fgText(s).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]+/g, ' ').trim()
+
+// Résultats de recherche cheval : [{ id, label }]. label = « NOM PAYS RACE SEXEANNÉE ».
+async function fgHorseSearch(nom) {
+  const html = await fgGetPage(`/fr/horses-and-people/search-ajax?mot=${encodeURIComponent(nom.toLowerCase())}&type=all`)
+  const out = []
+  for (const m of html.matchAll(/<a\s+href="\/fr\/cheval\/([^"]+)"[^>]*class="nom-cheval"[^>]*>([\s\S]*?)<\/a>/g)) {
+    const label = fgText(m[2].replace(/<span>[\s\S]*?<\/span>/, ''))
+    if (label) out.push({ id: m[1], label })
+  }
+  return out
+}
+
+// Choisit le bon cheval parmi les homonymes : nom exact d'abord, puis désambiguïse
+// par année de naissance / sexe si fournis (le label finit par « M/H/F + année »).
+function fgPickHorse(cands, nom, annee, sexe) {
+  const want = fgNorm(nom)
+  const meta = (label) => { const m = label.match(/([MHF])\s?(\d{4})\s*$/i); return m ? { sexe: m[1].toUpperCase(), annee: m[2] } : {} }
+  // « cœur » du label = nom seul (on retire sexe+année puis 1-2 codes pays/race).
+  const core = (label) => fgNorm(label.replace(/\s*[MHF]\s?\d{4}\s*$/i, '').replace(/(\s+[A-Z0-9]{2,5}){1,2}\s*$/, ''))
+  let pool = cands.filter((c) => core(c.label) === want)
+  if (!pool.length) pool = cands.filter((c) => fgNorm(c.label) === want || fgNorm(c.label).startsWith(want + ' '))
+  if (pool.length <= 1) return pool[0] || null
+  if (annee) { const f = pool.filter((c) => meta(c.label).annee === String(annee)); if (f.length) pool = f }
+  if (pool.length > 1 && sexe) { const f = pool.filter((c) => meta(c.label).sexe === sexe); if (f.length) pool = f }
+  return pool[0]
+}
+
+// Parse le tableau « Engagements » de la fiche cheval (cellules taguées data-label).
+function parseFgEngagements(html) {
+  const i = html.indexOf('id="engagements"')
+  if (i < 0) return []
+  const tb = html.indexOf('<tbody>', i)
+  const end = html.indexOf('</tbody>', tb)
+  if (tb < 0 || end < 0) return []
+  const rows = []
+  for (const tr of html.slice(tb + 7, end).split('</tr>')) {
+    if (!/data-label/.test(tr)) continue
+    const cell = {}
+    for (const m of tr.matchAll(/data-label="([^"]+)"[^>]*>([\s\S]*?)<\/td>/g)) cell[m[1]] = m[2]
+    const href = (String(cell.Prix || '').match(/href="([^"]+)"/) || [])[1] || null
+    const date = fgText(cell.DateReunion)
+    const prix = fgText(cell.Prix)
+    if (!date && !prix) continue
+    rows.push({
+      date,
+      hippodrome: fgText(cell.Hippodrome),
+      prix,
+      prixUrl: href ? (href.startsWith('http') ? href : FG_BASE + href) : null,
+      statut: fgText(cell.Etat),
+      clotSuiv1: fgText(cell.ClotSuiv1),
+      clotSuiv2: fgText(cell.ClotSuiv2),
+      dateClot: fgText(cell.DateClot),
+      monte: fgText(cell.LibelleJockey),
+    })
+  }
+  return rows
+}
+
+// /api/fg/engagements?nom=GOLIATH&annee=2020&sexe=H — engagements à venir (galop).
+app.get('/api/fg/engagements', async (req, res) => {
+  const nom = String(req.query.nom || '').trim()
+  if (nom.length < 2) return res.status(400).json({ error: 'nom requis' })
+  if (!FG_CONFIGURED) return unavailable(res, 'france-galop.com', new Error('France Galop non configuré (FG_COOKIE)'))
+  const annee = /^\d{4}$/.test(req.query.annee || '') ? req.query.annee : ''
+  const sexe = String(req.query.sexe || '').toUpperCase().slice(0, 1)
+  const cacheKey = `fg-eng:${nom.toUpperCase()}:${annee || '?'}:${sexe || '?'}`
+  const hit = cacheGet(cacheKey)
+  if (hit) return res.json(hit)
+  try {
+    const cands = await fgHorseSearch(nom)
+    const chosen = fgPickHorse(cands, nom, annee, sexe)
+    if (!chosen) {
+      const out = { available: true, source: 'france-galop.com', nom, found: false, engagements: [] }
+      cacheSet(cacheKey, out, 6 * 3600e3)
+      return res.json(out)
+    }
+    const fiche = await fgGetPage(`/fr/cheval/${chosen.id}`)
+    const out = {
+      available: true, source: 'france-galop.com', fetchedAt: new Date().toISOString(),
+      nom, found: true, fgNom: chosen.label, fgId: chosen.id,
+      engagements: parseFgEngagements(fiche),
+    }
+    cacheSet(cacheKey, out, 6 * 3600e3)
+    res.json(out)
+  } catch (e) {
+    if (e.code === 'AUTH') return res.json({ available: false, source: 'france-galop.com', reason: 'cookie France Galop expiré — recopie FG_COOKIE' })
     unavailable(res, 'france-galop.com', e)
   }
 })

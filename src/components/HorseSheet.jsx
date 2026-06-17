@@ -6,6 +6,7 @@ import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse, getDescendants } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
 import { turfoStats, bzhCourse } from '../services/external.js'
+import { fgHorseEngagements } from '../services/engagements.js'
 import { horseStats, radarProfile, preferredConditions, conditionVerdicts, classMove, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, aggregateStyle } from '../services/stats.js'
 import { euros, ordinal } from '../utils/format.js'
 import { useApp } from './AppContext.jsx'
@@ -204,6 +205,9 @@ export default function HorseSheet({ nom, perfCtx }) {
             </div>
           </Section>
 
+          {/* Engagements à venir déclarés (France Galop — galop uniquement) */}
+          <EngagementsSection nom={nom} id={id} galop={horseGalop} />
+
           {/* Descendance connue (chevaux dont celui-ci est un parent) */}
           <DescendanceSection nom={nom} openHorse={openHorse} />
 
@@ -306,6 +310,99 @@ function DescendanceSection({ nom, openHorse }) {
           </div>
         ))}
       </div>
+    </Section>
+  )
+}
+
+// --- Engagements à venir (France Galop) ---------------------------------------
+// Engagements DÉCLARÉS à l'avance (statut VALABLE/PARTANT/FORFAIT…, clôtures, monte)
+// lus sur la fiche cheval France Galop via le serveur. 1 requête légère → on charge
+// automatiquement (cache 3 h). Galop uniquement : pour un trotteur (galop === false)
+// ou si le cheval est introuvable côté FG, la section est masquée.
+const engStatutUI = (s) => {
+  const t = (s || '').toUpperCase()
+  if (/PARTANT/.test(t)) return { cls: 'bg-green text-white', label: s }
+  if (/VALABLE/.test(t) && !/NON/.test(t)) return { cls: 'bg-green-soft text-green', label: s }
+  if (/FORFAIT|ANNUL|ELIMIN|RACHAT|NON VALABL|SUPPL/.test(t)) return { cls: 'bg-rose-50 text-rose-700', label: s }
+  return { cls: 'bg-page text-muted border border-line', label: s || '—' }
+}
+// Date FR « JJ/MM/AAAA » -> minuit local (pour comparer/trier), ou NaN.
+const engDate = (s) => {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || '')
+  return m ? new Date(+m[3], +m[2] - 1, +m[1]).getTime() : NaN
+}
+
+function EngagementsSection({ nom, id, galop }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const annee = id?.age != null ? new Date().getFullYear() - id.age : undefined
+  const sexe = (id?.sexe || '').charAt(0).toUpperCase() || undefined
+
+  useEffect(() => {
+    // Trotteur confirmé : France Galop ne le couvre pas, on n'interroge même pas.
+    if (galop === false) { setData(null); return }
+    let dead = false
+    setLoading(true)
+    fgHorseEngagements(nom, { annee, sexe })
+      .then((d) => { if (!dead) setData(d) })
+      .finally(() => { if (!dead) setLoading(false) })
+    return () => { dead = true }
+  }, [nom, annee, sexe, galop])
+
+  // À venir uniquement (FG renvoie aussi le passé), triés du plus proche au plus loin.
+  const today = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() }, [])
+  const upcoming = useMemo(() => {
+    if (!data?.found) return []
+    return (data.engagements || [])
+      .filter((e) => { const t = engDate(e.date); return Number.isNaN(t) || t >= today })
+      .sort((a, b) => (engDate(a.date) || 0) - (engDate(b.date) || 0))
+  }, [data, today])
+
+  if (loading && !data) {
+    return <Section title="📅 Engagements à venir"><Spinner label="France Galop…" /></Section>
+  }
+  // Rien d'exploitable (trotteur, cheval introuvable FG, source indispo) → masqué.
+  if (!data || !data.available || !data.found) return null
+
+  return (
+    <Section
+      title="📅 Engagements à venir"
+      right={<Badge className="bg-green-soft text-green">✓ France Galop{upcoming.length ? ` · ${upcoming.length}` : ''}</Badge>}
+    >
+      {!upcoming.length ? (
+        <div className="text-sm text-muted">Aucun engagement à venir déclaré sur France Galop.</div>
+      ) : (
+        <ul className="divide-y divide-line border-t border-line -mb-1">
+          {upcoming.map((e, i) => {
+            const ui = engStatutUI(e.statut)
+            return (
+              <li key={`${e.date}-${e.prix}-${i}`} className="py-2.5 flex items-start gap-3">
+                <span className="shrink-0 text-center w-12">
+                  <span className="block text-sm font-semibold text-green-deep">{(e.date || '').slice(0, 5)}</span>
+                  <span className="block text-[10px] text-muted">{(e.date || '').slice(6)}</span>
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold truncate">{e.hippodrome || '—'}</span>
+                  <span className="block text-xs text-muted truncate">
+                    {e.prixUrl
+                      ? <a href={e.prixUrl} target="_blank" rel="noreferrer" className="hover:text-green hover:underline">{e.prix}</a>
+                      : e.prix}
+                  </span>
+                  {(e.monte || e.dateClot || e.clotSuiv1) && (
+                    <span className="block text-[10px] text-muted mt-0.5">
+                      {e.monte && <>🏇 {e.monte}</>}
+                      {e.monte && (e.dateClot || e.clotSuiv1) && ' · '}
+                      {e.dateClot && <>clôture {e.dateClot}</>}
+                      {e.clotSuiv1 && <> · {e.clotSuiv1}{e.clotSuiv2 ? ` / ${e.clotSuiv2}` : ''}</>}
+                    </span>
+                  )}
+                </span>
+                <span className={`chip text-[10px] shrink-0 ${ui.cls}`}>{ui.label}</span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </Section>
   )
 }
