@@ -89,6 +89,37 @@ export function courseProfile(history, { hippodrome, distance } = {}) {
   return out.hippodrome || out.distance ? out : null
 }
 
+// « Bête noire » / hippodrome fétiche : compare le rendement du cheval SUR cet
+// hippodrome à son rendement AILLEURS (reste de sa carrière) pour repérer un écart
+// NET (il y adore ou déteste courir). Distinct de courseProfile, qui ne regarde que
+// la performance absolue sur place. Renvoie null si échantillon insuffisant pour une
+// comparaison honnête (≥ 3 sorties sur place ET ≥ 3 ailleurs).
+export function hippodromeAffinity(history, hippodrome) {
+  const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
+  const target = norm(hippodrome)
+  if (!target) return null
+  const played = (history || []).filter((h) => h.position != null)
+  const here = played.filter((h) => norm(h.hippodrome) === target)
+  const elsewhere = played.filter((h) => norm(h.hippodrome) !== target)
+  if (here.length < 3 || elsewhere.length < 3) return null
+  const placeRate = (a) => a.filter((h) => h.position <= 3).length / a.length
+  const hereRate = placeRate(here)
+  const baseline = placeRate(elsewhere)
+  const edge = hereRate - baseline
+  let verdict = null
+  if (edge >= 0.2 && hereRate >= 0.5) verdict = 'love'
+  else if (edge <= -0.25 && hereRate <= 0.25) verdict = 'hate'
+  return {
+    runs: here.length,
+    wins: here.filter((h) => h.position === 1).length,
+    podiums: here.filter((h) => h.position <= 3).length,
+    hereRate,
+    baseline,
+    edge,
+    verdict,
+  }
+}
+
 // Familles de terrain (galop herbe + PSF) pour apparier l'historique réel du
 // cheval au terrain du jour. L'ordre compte : « lourd » avant « souple » car
 // « très souple » est un terrain gras (famille lourd), pas la famille souple.

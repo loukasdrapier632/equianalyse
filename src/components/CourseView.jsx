@@ -12,7 +12,7 @@ import { metres, cote as fmtCote, euros } from '../utils/format.js'
 import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
 import { evaluateOdds } from '../services/alerts.js'
-import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
+import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, hippodromeAffinity, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
 import { bzhCourse, equidiaNotes, trackingReport, trackingData } from '../services/external.js'
 import { useApp } from './AppContext.jsx'
@@ -430,6 +430,7 @@ function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh }) {
   const history = useMemo(() => (perfs ? extractHorseHistory(perfs, p.nom) : null), [perfs, p.nom])
   const layoff = useMemo(() => (history ? layoffInfo(history, pmuToIso(ctx.pmuDate)) : null), [history, ctx.pmuDate])
   const profile = useMemo(() => (history ? courseProfile(history, cond) : null), [history, cond])
+  const hippoAff = useMemo(() => (history ? hippodromeAffinity(history, cond?.hippodrome) : null), [history, cond])
   const affinity = useMemo(() => (history ? terrainAffinity(history, cond?.terrain) : null), [history, cond])
   // Affinité pour le terrain ANNONCÉ (si la météo doit le faire évoluer).
   const futureAffinity = useMemo(
@@ -444,6 +445,7 @@ function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh }) {
   const ecurieForme = ts?.tauxVictoire != null && ts.tauxVictoire >= 25 && (ts.courses || 0) >= 10 ? ts : null
   return {
     mv, history, layoff, profile, profileStrong: isProfileStrong(profile),
+    hippoAff,
     affinity, affinityStrong: isAffinityStrong(affinity),
     futureAffinity, futureAffinityStrong: isAffinityStrong(futureAffinity),
     equip, horseCtx, ecurieForme,
@@ -453,9 +455,9 @@ function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh }) {
 // Pastilles signalétiques d'un partant (rentrée, équipement, écurie, profil, terrain,
 // note Equidia). Renvoie null si rien à signaler. `className` stylise le conteneur.
 function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
-  const { layoff, equip, ecurieForme, profile, profileStrong, affinity, affinityStrong, futureAffinity, futureAffinityStrong } = ins
+  const { layoff, equip, ecurieForme, profile, profileStrong, hippoAff, affinity, affinityStrong, futureAffinity, futureAffinityStrong } = ins
   const hasAny = !!(layoff?.isReappearance || (layoff && layoff.days != null) || equip.length ||
-    ecurieForme || profileStrong || affinityStrong || futureAffinityStrong || eqNote?.note)
+    ecurieForme || profileStrong || hippoAff?.verdict || affinityStrong || futureAffinityStrong || eqNote?.note)
   if (!hasAny) return null
   return (
     <span className={`inline-flex items-center gap-1 flex-wrap ${className}`}>
@@ -501,6 +503,22 @@ function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
           🎯 Profil
         </span>
       )}
+      {hippoAff?.verdict === 'love' && (
+        <span
+          className="chip bg-gold-soft text-gold-deep text-[10px]"
+          title={hippoAffTitle(hippoAff, cond)}
+        >
+          ❤️ Hippodrome fétiche
+        </span>
+      )}
+      {hippoAff?.verdict === 'hate' && (
+        <span
+          className="chip bg-rose-50 text-rose-700 text-[10px]"
+          title={hippoAffTitle(hippoAff, cond)}
+        >
+          🚫 Bête noire
+        </span>
+      )}
       {affinityStrong && (
         <span
           className="chip bg-sky-100 text-sky-800 text-[10px]"
@@ -543,7 +561,7 @@ function CoteMove({ mv }) {
 // Bloc déplié d'un partant (note Equidia, profil, 5 dernières courses, évolution cote),
 // partagé tableau/carte.
 function PartantExpanded({ p, ctx, cond, perfs, ins, eqNote }) {
-  const { profile, history, mv } = ins
+  const { profile, hippoAff, history, mv } = ins
   return (
     <>
       {eqNote?.note && (
@@ -556,7 +574,7 @@ function PartantExpanded({ p, ctx, cond, perfs, ins, eqNote }) {
           <p className="text-sm text-green-deep leading-relaxed">{eqNote.note}</p>
         </div>
       )}
-      {profile && <CourseProfileBlock profile={profile} cond={cond} />}
+      {profile && <CourseProfileBlock profile={profile} cond={cond} hippoAff={hippoAff} />}
       <div className="grid md:grid-cols-3 gap-4">
         <div className="md:col-span-2">
           <LastRaces history={history} perfsLoaded={!!perfs} nom={p.nom} />
@@ -1058,6 +1076,14 @@ function profileTitle(profile, cond) {
   return bits.join(' · ')
 }
 
+function hippoAffTitle(a, cond) {
+  if (!a) return ''
+  const here = Math.round(a.hereRate * 100)
+  const base = Math.round(a.baseline * 100)
+  const lead = a.verdict === 'love' ? 'Adore' : 'N’aime pas'
+  return `${lead} ${cond.hippodrome} : ${a.podiums}/${a.runs} placé(s) (${here}%) contre ${base}% ailleurs dans sa carrière`
+}
+
 function ProfTally({ label, s }) {
   if (!s) return null
   const pct = Math.round((s.podiums / s.runs) * 100)
@@ -1071,7 +1097,7 @@ function ProfTally({ label, s }) {
   )
 }
 
-function CourseProfileBlock({ profile, cond }) {
+function CourseProfileBlock({ profile, cond, hippoAff }) {
   if (!profile?.hippodrome && !profile?.distance) return null
   return (
     <div className="mb-3 rounded-lg border border-line bg-surface px-3 py-2 inline-block">
@@ -1080,6 +1106,12 @@ function CourseProfileBlock({ profile, cond }) {
         <ProfTally label={`À ${cond.hippodrome}`} s={profile.hippodrome} />
         <ProfTally label={`Sur ${profile.bucket || 'cette distance'}`} s={profile.distance} />
       </div>
+      {hippoAff?.verdict && (
+        <div className={`mt-1.5 text-xs ${hippoAff.verdict === 'love' ? 'text-gold-deep' : 'text-rose-700'}`}>
+          {hippoAff.verdict === 'love' ? '❤️ Hippodrome fétiche' : '🚫 Bête noire'} —{' '}
+          {Math.round(hippoAff.hereRate * 100)}% placé ici contre {Math.round(hippoAff.baseline * 100)}% ailleurs
+        </div>
+      )}
     </div>
   )
 }

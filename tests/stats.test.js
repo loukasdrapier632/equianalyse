@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { computeDecharges, handicapWeightRanks } from '../src/services/pmu.js'
-import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle } from '../src/services/stats.js'
+import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle, hippodromeAffinity } from '../src/services/stats.js'
 
 describe('computeDecharges (déduction par offset poids/valeur)', () => {
   it('déduit la décharge depuis l’offset de référence de la course', () => {
@@ -72,6 +72,30 @@ describe('preferredConditions', () => {
     const pref = preferredConditions(horseStats(HIST))
     expect(pref.distance.label).toBe('2000-2400 m')
     expect(pref.hippodrome.label).toBe('Deauville')
+  })
+})
+
+describe('hippodromeAffinity (bête noire / hippodrome fétiche)', () => {
+  it('repère un hippodrome fétiche (mieux que partout ailleurs)', () => {
+    const a = hippodromeAffinity(HIST, 'Deauville')
+    expect(a.verdict).toBe('love')
+    expect(a.runs).toBe(4)
+    expect(a.hereRate).toBe(1)
+    expect(a.baseline).toBe(0)
+  })
+  it('repère une bête noire (nettement moins bon que sa carrière)', () => {
+    const a = hippodromeAffinity(HIST, 'Vincennes')
+    expect(a.verdict).toBe('hate')
+    expect(a.hereRate).toBe(0)
+  })
+  it('tolère les variantes de casse/accents du nom', () => {
+    expect(hippodromeAffinity(HIST, 'DEAUVILLE').verdict).toBe('love')
+  })
+  it('renvoie null sans échantillon comparable suffisant', () => {
+    // 2 sorties Deauville seulement → pas assez sur place
+    expect(hippodromeAffinity(HIST.slice(2), 'Deauville')).toBeNull()
+    // aucune sortie ailleurs → pas de référence
+    expect(hippodromeAffinity(HIST.slice(0, 4), 'Deauville')).toBeNull()
   })
 })
 
