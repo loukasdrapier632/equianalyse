@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { timeToSec, annotate } from '../server/tracking.mjs'
+import { timeToSec, annotate, computePace } from '../server/tracking.mjs'
 
 describe('tracking — timeToSec', () => {
   it('parse mm:ss.cc', () => {
@@ -54,5 +54,37 @@ describe('tracking — annotate (signal « à racheter »)', () => {
     const np = a.runners.find((r) => r.num === 7)
     expect(np.finishSpeedRank).toBeUndefined()
     expect(np.closer).toBe(false)
+  })
+
+  it('pace=null et closerQuality=null si données de train manquantes', () => {
+    const a = annotate(structuredClone(parsed)) // pas de course.distance ni tempsOfficielSec
+    expect(a.pace).toBeNull()
+    expect(a.runners.find((r) => r.num === 15).closerQuality).toBeNull()
+  })
+})
+
+describe('tracking — computePace (train de la course)', () => {
+  // 1600m, vainqueur en 96s avec un dernier 600m en 34s -> début 1000m en 62s.
+  // finish 600/34=17.6 m/s, début 1000/62=16.1 m/s, ratio ~1.09 -> petit train.
+  const base = (D, T, L) => ({
+    course: { distance: D },
+    runners: [{ num: 1, np: false, rang: 1, tempsOfficielSec: T, derniers600mSec: L }],
+  })
+
+  it('détecte un petit train (finish nettement plus rapide que le début)', () => {
+    const p = computePace(base(1600, 96, 34))
+    expect(p.profile).toBe('lent')
+    expect(p.finishSpeed).toBeCloseTo(17.65, 1)
+  })
+
+  it('détecte un train soutenu (finish plus lent que le début)', () => {
+    // début 1000m en 55s = 18.18 m/s, finish 600m en 36s = 16.67 m/s -> ratio <1.
+    const p = computePace(base(1600, 91, 36))
+    expect(p.profile).toBe('rapide')
+  })
+
+  it('renvoie null sans distance ou sans temps du 1er', () => {
+    expect(computePace({ course: {}, runners: [{ rang: 1, tempsOfficielSec: 96, derniers600mSec: 34, np: false }] })).toBeNull()
+    expect(computePace(base(1600, null, 34))).toBeNull()
   })
 })

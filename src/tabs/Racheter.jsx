@@ -72,7 +72,7 @@ export default function Racheter() {
           const t = await trackingData(pmuDate, c.codeHippodrome, c.C)
           if (t?.available) {
             for (const r of t.runners) {
-              if (r.closer) found.push({ ...r, course: c, courseTitre: t.course?.titre || c.libelle })
+              if (r.closer) found.push({ ...r, course: c, courseTitre: t.course?.titre || c.libelle, paceProfile: t.pace?.profile || null })
             }
           }
         } catch { /* course sans tracking : on ignore */ }
@@ -80,8 +80,12 @@ export default function Racheter() {
         done++
         setProgress({ done, total: galopCourses.length })
         // Mise à jour incrémentale (tri par places regagnées via la vitesse de fin).
+        // « valeur sûre » (finish fort dans un vrai train) d'abord, puis places
+        // regagnées, puis pointe de fin la plus rapide.
+        const qRank = (q) => (q === 'fort' ? 0 : q === 'nuance' ? 2 : 1)
         setResults([...found].sort(
-          (a, b) => (b.finishSpeedGain - a.finishSpeedGain) || (a.finishSpeedRank - b.finishSpeedRank)
+          (a, b) => qRank(a.closerQuality) - qRank(b.closerQuality) ||
+            (b.finishSpeedGain - a.finishSpeedGain) || (a.finishSpeedRank - b.finishSpeedRank)
         ))
       }
     }
@@ -242,6 +246,12 @@ function ResultsTable({ results, openHorse, openCourse, pmuDate }) {
                 <td className="td">
                   <HorseName nom={r.cheval} onClick={() => openHorse(r.cheval, { perfCtx: { pmuDate, R: r.course.R, C: r.course.C } })} />
                   {r.topSpeed && <Badge className="bg-gold text-ink ml-1">⚡ + rapide</Badge>}
+                  {r.closerQuality === 'fort' && (
+                    <Badge className="bg-sky-100 text-sky-800 ml-1" title="A fini fort dans un train soutenu — vraie valeur">✓ valeur sûre</Badge>
+                  )}
+                  {r.closerQuality === 'nuance' && (
+                    <Badge className="bg-amber-100 text-amber-800 ml-1" title="Pointe de fin flattée par un petit train — à nuancer">~ à nuancer</Badge>
+                  )}
                 </td>
                 <td className="td text-center text-sm">
                   <span className="text-muted">{r.rang}ᵉ</span>

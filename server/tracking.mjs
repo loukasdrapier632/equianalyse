@@ -112,6 +112,35 @@ export async function parseTrackingPdf(buf) {
   })
 }
 
+// Profil de TRAIN de la course, déduit des sectionnels du VAINQUEUR (rang 1) :
+// on compare sa vitesse sur les 600 derniers mètres à sa vitesse sur le reste du
+// parcours. Un finish nettement plus rapide que le début = course lancée
+// lentement (« petit train », sit-and-sprint) qui flatte les finisseurs ; un
+// finish plus lent ou égal = train soutenu/honnête, où finir fort a une vraie
+// valeur. Renvoie null si les données nécessaires manquent (distance de la
+// course, temps officiel et dernier 600m du 1er). Pur, testable.
+export function computePace(parsed) {
+  const D = parsed.course?.distance
+  const leader = (parsed.runners || []).find((r) => !r.np && r.rang === 1)
+  const T = leader?.tempsOfficielSec
+  const L = leader?.derniers600mSec
+  if (!D || D <= 600 || !T || !L || T - L <= 0) return null
+  const finishSpeed = 600 / L // m/s sur les 600 derniers mètres
+  const earlySpeed = (D - 600) / (T - L) // m/s sur le reste du parcours
+  const ratio = finishSpeed / earlySpeed
+  // Le début est toujours un peu lent (départ), donc un léger négatif-split est
+  // normal : on ne parle de « petit train » qu'au-delà de +6 %, et de train
+  // « soutenu » que si le finish est plus lent que le début (split positif).
+  const profile = ratio >= 1.06 ? 'lent' : ratio <= 0.99 ? 'rapide' : 'regulier'
+  return {
+    profile,
+    ratio: Math.round(ratio * 1000) / 1000,
+    finishSpeed: Math.round(finishSpeed * 100) / 100,
+    earlySpeed: Math.round(earlySpeed * 100) / 100,
+    leaderNum: leader.num,
+  }
+}
+
 // Ajoute les signaux dérivés (pur, testable) : classement de la vitesse de fin
 // (dernier 600m) et flag « à racheter » = a fini nettement plus vite que ne le dit
 // son rang (finisseur enfermé / lancé trop tard). On classe sur le dernier 600m
@@ -133,6 +162,15 @@ export function annotate(parsed) {
       r.finishSpeedGain = null
       r.closer = false
     }
+  }
+  // Train de la course + qualité du finish des « closers » au regard du train :
+  // finir fort dans un train soutenu/régulier = vraie valeur (« fort ») ; dans un
+  // petit train, la pointe de fin est flattée par le sit-and-sprint (« nuance »).
+  // closerQuality = null si le train est inconnu (données insuffisantes).
+  parsed.pace = computePace(parsed)
+  const paceProfile = parsed.pace?.profile
+  for (const r of parsed.runners) {
+    r.closerQuality = r.closer && paceProfile ? (paceProfile === 'lent' ? 'nuance' : 'fort') : null
   }
   parsed.closers = parsed.runners.filter((r) => r.closer).map((r) => r.num)
   return parsed

@@ -907,10 +907,46 @@ function OddsTrend({ ctx, num, direction }) {
 // Sectionnels McLloyd parsés (France Galop) : vitesse de fin (dernier 600m) par
 // cheval + flag « à racheter » (a fini bien plus fort que ne dit son rang). Trié
 // par rang d'arrivée. La pointe de vitesse de fin la plus rapide est mise en avant.
+// Bandeau « train de la course » déduit des sectionnels du vainqueur (cf.
+// computePace côté serveur). Donne le contexte qui qualifie les pointes de fin :
+// petit train = finisseurs flattés ; train soutenu = finir fort a une vraie valeur.
+const PACE_UI = {
+  lent: {
+    icon: '🐢', label: 'Petit train',
+    desc: 'Course lancée lentement, sprint final : les finisseurs sont flattés, les chevaux de tête à recréditer.',
+    cls: 'bg-amber-50 border-amber-200 text-amber-800',
+  },
+  regulier: {
+    icon: '➖', label: 'Train régulier',
+    desc: 'Allure homogène : l’arrivée reflète assez fidèlement la valeur du jour.',
+    cls: 'bg-page border-line text-muted',
+  },
+  rapide: {
+    icon: '🔥', label: 'Train soutenu',
+    desc: 'Course menée vite : finir fort ici a une vraie valeur, les chevaux de tête ont pu craquer.',
+    cls: 'bg-sky-50 border-sky-200 text-sky-800',
+  },
+}
+function PaceBanner({ pace }) {
+  const ui = PACE_UI[pace.profile]
+  if (!ui) return null
+  return (
+    <div className={`mb-3 rounded-lg border px-3 py-2 text-sm ${ui.cls}`}>
+      <span className="font-semibold">{ui.icon} {ui.label}</span>
+      <span className="ml-1">— {ui.desc}</span>
+      <div className="text-[11px] opacity-80 mt-0.5">
+        Vainqueur : {pace.earlySpeed} m/s avant les 600m, {pace.finishSpeed} m/s sur le finish
+        {' '}(ratio {pace.ratio}). Déduit des sectionnels — 100 % données réelles.
+      </div>
+    </div>
+  )
+}
+
 function Sectionnels({ data, openHorse }) {
   const runners = (data.runners || []).filter((r) => !r.np)
   if (!runners.length) return null
   const closers = runners.filter((r) => r.closer)
+  const pace = data.pace || null
   const bestD600 = Math.min(...runners.filter((r) => r.derniers600mSec != null).map((r) => r.derniers600mSec))
   const ordered = [...runners].sort((a, b) => (a.rang ?? 99) - (b.rang ?? 99))
   const fmtD600 = (s) => (s == null ? '—' : `${s.toFixed(2)}s`)
@@ -923,13 +959,17 @@ function Sectionnels({ data, openHorse }) {
         les plus rapides mais a été battu (finisseur lancé trop tard / enfermé). 100 % données réelles.
       </p>
 
+      {pace && <PaceBanner pace={pace} />}
+
       {closers.length > 0 && (
         <div className="mb-3 rounded-lg bg-green-soft/50 border border-green/30 px-3 py-2 text-sm">
           <span className="font-semibold text-green-deep">⭐ À racheter : </span>
           {closers.map((r, i) => (
             <span key={r.num}>
               {i > 0 && ', '}
-              <b>{r.cheval}</b> ({r.rang}<sup>e</sup>, fin n°{r.finishSpeedRank})
+              <b>{r.cheval}</b> ({r.rang}<sup>e</sup>, fin n°{r.finishSpeedRank}
+              {r.closerQuality === 'fort' && ' · valeur sûre'}
+              {r.closerQuality === 'nuance' && ' · à nuancer'})
             </span>
           ))}
         </div>
@@ -954,7 +994,20 @@ function Sectionnels({ data, openHorse }) {
                 <td className="td">
                   <span className="inline-flex items-center gap-1.5">
                     <HorseName nom={r.cheval} onClick={() => openHorse(r.cheval)} className="font-semibold uppercase tracking-tight" />
-                    {r.closer && <Badge className="bg-green text-white">⭐ à racheter</Badge>}
+                    {r.closer && (
+                      <Badge
+                        className={r.closerQuality === 'nuance' ? 'bg-amber-100 text-amber-800' : 'bg-green text-white'}
+                        title={
+                          r.closerQuality === 'fort'
+                            ? 'A fini fort dans un train soutenu — vraie valeur'
+                            : r.closerQuality === 'nuance'
+                            ? 'A fini fort mais dans un petit train (sit-and-sprint) — à nuancer'
+                            : undefined
+                        }
+                      >
+                        ⭐ à racheter
+                      </Badge>
+                    )}
                     {r.topSpeed && <Badge className="bg-gold text-ink">⚡ pointe</Badge>}
                   </span>
                 </td>
