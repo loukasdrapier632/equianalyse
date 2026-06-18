@@ -6,13 +6,13 @@ import {
   reunionMeteo, normTerrain, normRaceReport, equipementChips, getRapports,
   flattenProgramme, computeDecharges, getFullPastRace,
 } from '../services/pmu.js'
-import { hippodromeStats, historyConfigured } from '../services/history.js'
+import { hippodromeStats, historyConfigured, trainerDebutFor } from '../services/history.js'
 import { hhmm, raceStatus, pmuToIso } from '../utils/dates.js'
 import { metres, cote as fmtCote, euros } from '../utils/format.js'
 import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
 import { evaluateOdds } from '../services/alerts.js'
-import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, hippodromeAffinity, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm, lastRunExcuse } from '../services/stats.js'
+import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, hippodromeAffinity, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm, lastRunExcuse, debutVerdict } from '../services/stats.js'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
 import { bzhCourse, equidiaNotes, trackingReport, trackingData } from '../services/external.js'
 import { useApp } from './AppContext.jsx'
@@ -471,6 +471,15 @@ function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh, eqNote }) {
   const equip = useMemo(() => equipementChips(p), [p])
   // « À pardonner » : dernière sortie soldée par un incident (D/T/A/R), pas un classement.
   const excuse = useMemo(() => lastRunExcuse(p.musique), [p.musique])
+  // « Écurie qui lance bien » : seulement pour un partant INÉDIT, on regarde le bilan
+  // de son entraîneur avec ses débutants (index PMU). 1 seul appel réseau caché.
+  const [debut, setDebut] = useState(null)
+  useEffect(() => {
+    if (!p.inedit || !p.entraineur || p.entraineur === '—') { setDebut(null); return }
+    let dead = false
+    trainerDebutFor(p.entraineur).then((s) => { if (!dead) setDebut(debutVerdict(s)) })
+    return () => { dead = true }
+  }, [p.inedit, p.entraineur])
   // Contexte enrichi pour la fiche cheval : conditions du jour (verdicts) + allocation (catégorie).
   const horseCtx = { ...ctx, hippodrome: cond?.hippodrome, distance: cond?.distance, terrain: cond?.terrain, allocation: cond?.allocation }
   // Écurie en forme : taux de victoire récent de l'entraîneur (stat turf.bzh, factuelle).
@@ -483,16 +492,16 @@ function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh, eqNote }) {
     hippoAff,
     affinity, affinityStrong: isAffinityStrong(affinity),
     futureAffinity, futureAffinityStrong: isAffinityStrong(futureAffinity),
-    equip, horseCtx, ecurieForme, value, excuse,
+    equip, horseCtx, ecurieForme, value, excuse, debut,
   }
 }
 
 // Pastilles signalétiques d'un partant (rentrée, équipement, écurie, profil, terrain,
 // note Equidia). Renvoie null si rien à signaler. `className` stylise le conteneur.
 function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
-  const { layoff, equip, ecurieForme, profile, profileStrong, hippoAff, affinity, affinityStrong, futureAffinity, futureAffinityStrong, value, excuse } = ins
+  const { layoff, equip, ecurieForme, profile, profileStrong, hippoAff, affinity, affinityStrong, futureAffinity, futureAffinityStrong, value, excuse, debut } = ins
   const hasAny = !!(layoff?.isReappearance || (layoff && layoff.days != null) || equip.length ||
-    ecurieForme || profileStrong || hippoAff?.verdict || affinityStrong || futureAffinityStrong || eqNote?.note || value || excuse)
+    ecurieForme || profileStrong || hippoAff?.verdict || affinityStrong || futureAffinityStrong || eqNote?.note || value || excuse || debut)
   if (!hasAny) return null
   return (
     <span className={`inline-flex items-center gap-1 flex-wrap ${className}`}>
@@ -589,6 +598,14 @@ function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
           title={`Dernière sortie : ${excuse.label.toLowerCase()} — incident, pas un vrai classement. Mauvaise place à oublier.`}
         >
           🙈 À pardonner
+        </span>
+      )}
+      {debut && (
+        <span
+          className={`chip text-[10px] ${debut.strong ? 'bg-green text-white' : 'bg-green-soft text-green'}`}
+          title={`Cheval inédit : son écurie réussit ses débutants — ${Math.round(debut.place * 100)} % placés et ${Math.round(debut.win * 100)} % gagnants sur ${debut.debuts} premières sorties (index PMU 1 an).`}
+        >
+          🐣 Écurie qui lance bien
         </span>
       )}
     </span>

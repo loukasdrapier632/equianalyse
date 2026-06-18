@@ -481,6 +481,20 @@ export function lastRunExcuse(musique) {
   return { code, label: INCIDENT_LBL[code] }
 }
 
+// --- « Écurie qui lance bien » : réussite de l'entraîneur avec ses débutants ----
+// À partir des stats de premières sorties de l'entraîneur (calculées par l'index
+// PMU : 1ʳᵉ apparition de chaque cheval, cf. RPC trainer_debut_stats), dit si
+// l'écurie lance MIEUX que le hasard ses chevaux qui débutent. Échantillon mini
+// requis (sinon bruit) ; seuils nettement au-dessus du hasard (place top 3 ~25-30 %
+// au hasard sur un peloton, victoire ~7-10 %). Pure & testable.
+export function debutVerdict(s) {
+  if (!s || !s.debuts || s.debuts < 8) return null
+  const place = s.podiums / s.debuts
+  const win = s.wins / s.debuts
+  if (win < 0.15 && place < 0.4) return null
+  return { debuts: s.debuts, win, place, strong: win >= 0.2 || place >= 0.5 }
+}
+
 // Musique PMU ("9p2p9p6p(25)9p") -> score de forme 0-1 (positions réelles publiées).
 export function musiqueScore(musique) {
   if (!musique) return null

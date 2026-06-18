@@ -190,6 +190,36 @@ export async function sireDistanceStats(minRuns = 30, fam = null) {
   return { available: true, rows: data || [] }
 }
 
+// Réussite des entraîneurs avec leurs DÉBUTANTS (premières sorties), depuis l'index.
+// Via la RPC trainer_debut_stats (cf. supabase_trainer_debut_stats.sql) : un débutant
+// = 1ʳᵉ apparition d'un cheval dans l'index, hors début de fenêtre (anti-censure).
+// Tout l'index est scanné UNE fois → on mémorise la promesse + une Map par
+// entraîneur normalisé pour des lookups O(1) par partant. AUCUN re-crawl requis.
+let _debutPromise = null
+export function trainerDebutStats() {
+  if (!sb) return Promise.resolve({ available: false, reason: 'index PMU non configuré' })
+  if (!_debutPromise) {
+    _debutPromise = sb.rpc('trainer_debut_stats', { min_runs: 5 }).then(({ data, error }) => {
+      if (error) { _debutPromise = null; return { available: false, reason: error.message, needsSetup: isMissingObject(error) } }
+      const map = new Map()
+      for (const r of data || []) {
+        map.set(r.entraineur_norm, { entraineur: r.entraineur, debuts: Number(r.debuts), wins: Number(r.wins), podiums: Number(r.podiums) })
+      }
+      return { available: true, map, rows: data || [] }
+    })
+  }
+  return _debutPromise
+}
+
+// Stats de débutants d'UN entraîneur (par nom PMU brut), ou null si non trouvé /
+// index non configuré. S'appuie sur le cache global ci-dessus (1 seul appel réseau).
+export async function trainerDebutFor(name) {
+  if (!name) return null
+  const res = await trainerDebutStats()
+  if (!res.available) return null
+  return res.map.get(normName(name)) || null
+}
+
 // Vue/fonction absente (SQL pas encore exécuté) → on invite à lancer le setup plutôt
 // que d'afficher une erreur brute. Codes PostgREST : PGRST202 (fonction), PGRST205
 // (table/vue) ; le code SQL 42P01 = relation inexistante.

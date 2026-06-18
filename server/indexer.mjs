@@ -73,6 +73,7 @@ async function rowsForDate(d) {
           num: p.numPmu ?? p.numero, cheval, cheval_norm: normName(cheval),
           jockey, jockey_norm: normName(jockey), entraineur, entraineur_norm: normName(entraineur),
           pere, pere_norm: normName(pere), terrain,
+          inedit: !!p.indicateurInedit, // 1ʳᵉ sortie en carrière (fiabilise les stats débutants)
           rang: typeof p.ordreArrivee === 'number' ? p.ordreArrivee : null,
           cote, nb_partants: nb,
         })

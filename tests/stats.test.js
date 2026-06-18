@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { computeDecharges, handicapWeightRanks } from '../src/services/pmu.js'
-import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle, hippodromeAffinity, lastRunExcuse } from '../src/services/stats.js'
+import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle, hippodromeAffinity, lastRunExcuse, debutVerdict } from '../src/services/stats.js'
 
 describe('lastRunExcuse (« à pardonner » : incident à la dernière sortie)', () => {
   it('signale un incident en tête de musique (D/T/A/R)', () => {
@@ -24,6 +24,25 @@ describe('lastRunExcuse (« à pardonner » : incident à la dernière sortie)',
   it('renvoie null sur entrée vide', () => {
     expect(lastRunExcuse('')).toBeNull()
     expect(lastRunExcuse(null)).toBeNull()
+  })
+})
+
+describe('debutVerdict (« écurie qui lance bien » ses débutants)', () => {
+  it('exige un échantillon minimal (≥ 8 débuts)', () => {
+    expect(debutVerdict({ debuts: 5, wins: 3, podiums: 4 })).toBeNull()
+    expect(debutVerdict(null)).toBeNull()
+    expect(debutVerdict({ debuts: 0, wins: 0, podiums: 0 })).toBeNull()
+  })
+  it('ne déclenche pas sur un rendement banal', () => {
+    expect(debutVerdict({ debuts: 20, wins: 1, podiums: 5 })).toBeNull() // 5%/25% ~ hasard
+  })
+  it('déclenche au-dessus du hasard (victoire ≥15% ou placé ≥40%)', () => {
+    expect(debutVerdict({ debuts: 20, wins: 4, podiums: 7 })).toMatchObject({ debuts: 20 }) // 20% gagnant
+    expect(debutVerdict({ debuts: 10, wins: 1, podiums: 5 })).toMatchObject({ debuts: 10 }) // 50% placé
+  })
+  it('marque « strong » sur un rendement remarquable', () => {
+    expect(debutVerdict({ debuts: 12, wins: 3, podiums: 7 }).strong).toBe(true) // 25% gagnant
+    expect(debutVerdict({ debuts: 20, wins: 3, podiums: 8 }).strong).toBe(false) // 15%/40% : positif mais pas fort
   })
 })
 
