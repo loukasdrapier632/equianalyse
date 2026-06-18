@@ -19,11 +19,14 @@ export default function ReplayPanel() {
   // { src, poster, ... } ou false si on bascule sur l'iframe de repli.
   const [video, setVideo] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [showComment, setShowComment] = useState(false) // panneau commentaire de course
 
-  const { pmuDate, R, C, label, url, kind } = replay || {}
+  const { pmuDate, R, C, label, url, kind, comment, runners } = replay || {}
   const isPdf = kind === 'pdf'
   // Cas « course » : pas d'url directe fournie → on tente la vidéo Equidia.
   const isCourse = !url && pmuDate && R != null && C != null
+  // Commentaire d'après-course disponible (course-level et/ou par cheval).
+  const hasComment = isCourse && !!(comment || (runners && runners.length))
 
   useEffect(() => {
     if (!isCourse) { setVideo(false); return }
@@ -54,6 +57,13 @@ export default function ReplayPanel() {
         <span className="heading text-sm">{title}</span>
         <span className="truncate text-white/85 text-xs">{label || `R${R}C${C}`}</span>
         <div className="ml-auto flex items-center gap-1">
+          {hasComment && (
+            <button
+              onClick={() => setShowComment((v) => !v)}
+              className={`chip border text-[11px] ${showComment ? 'bg-white/20 border-white/50 text-white' : 'border-white/30 text-white hover:bg-white/10'}`}
+              title="Commentaire de course (relire l'action)"
+            >📻</button>
+          )}
           <a
             href={showVideo ? video.src : iframeSrc} target="_blank" rel="noreferrer"
             className="chip border border-white/30 text-white hover:bg-white/10 text-[11px]"
@@ -100,6 +110,23 @@ export default function ReplayPanel() {
           allow="autoplay; fullscreen; picture-in-picture"
           referrerPolicy="no-referrer"
         />
+      )}
+
+      {hasComment && showComment && (
+        <div className="border-t border-line bg-surface px-3 py-2 overflow-y-auto text-sm" style={{ maxHeight: big ? '40vh' : '34%' }}>
+          <div className="text-[11px] font-semibold text-green-deep uppercase mb-1">📻 Commentaire de course</div>
+          {comment && <p className="text-ink leading-relaxed mb-2">{comment}</p>}
+          {runners?.length > 0 && (
+            <ul className="space-y-1">
+              {runners.map((r) => (
+                <li key={r.num} className="text-xs leading-relaxed">
+                  <span className="font-semibold text-green-deep">{r.pos}. {r.nom}</span>
+                  <span className="text-muted"> — {r.comment}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       <div className="px-3 py-1 text-[10px] text-muted bg-page/70 border-t border-line">

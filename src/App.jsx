@@ -14,6 +14,7 @@ import Today from './tabs/Today.jsx'
 // du bundle initial (cold start Render + PWA iPhone). Les loaders viennent de
 // prefetch.js pour que le préchargement vise EXACTEMENT les chunks de lazy().
 const CourseView = lazy(load.CourseView)
+const RaceCard = lazy(load.RaceCard)
 const HorseSheet = lazy(load.HorseSheet)
 const PersonSheet = lazy(load.PersonSheet)
 const ArchivedRace = lazy(load.ArchivedRace)
@@ -43,6 +44,7 @@ function Main() {
         <Suspense fallback={<Spinner />}>
           {!top && <TabComp />}
           {top?.kind === 'course' && <CourseView course={top.course} />}
+          {top?.kind === 'raceCard' && <RaceCard course={top.course} />}
           {top?.kind === 'horse' && <HorseSheet nom={top.nom} perfCtx={top.perfCtx} />}
           {top?.kind === 'person' && <PersonSheet personKind={top.personKind} nom={top.nom} genyId={top.genyId} />}
           {top?.kind === 'archivedRace' && <ArchivedRace race={top.race} highlight={top.highlight} />}

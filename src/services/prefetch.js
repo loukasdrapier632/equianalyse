@@ -24,6 +24,7 @@ export const load = {
   data: () => import('../tabs/Data.jsx'),
   // Vues empilées (certaines tirent recharts, ~113 kB gzip) en dernier.
   CourseView: () => import('../components/CourseView.jsx'),
+  RaceCard: () => import('../components/RaceCard.jsx'),
   HorseSheet: () => import('../components/HorseSheet.jsx'),
   PersonSheet: () => import('../components/PersonSheet.jsx'),
   ArchivedRace: () => import('../components/ArchivedRace.jsx'),

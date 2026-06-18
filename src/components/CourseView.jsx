@@ -47,7 +47,7 @@ async function mapLimit(items, limit, fn) {
 
 export default function CourseView({ course }) {
   const { pmuDate, R, C } = course
-  const { pop, openHorse, openReplay, openCourse } = useApp()
+  const { pop, openHorse, openReplay, openCourse, openRaceCard } = useApp()
   const [siblings, setSiblings] = useState(null)
   // Init synchrone depuis le cache : affichage instantané des partants quand la
   // course a déjà été consultée (le fetch frais se fait ensuite en arrière-plan).
@@ -311,7 +311,26 @@ export default function CourseView({ course }) {
 
         <div className="px-4 py-3 flex items-center gap-3 flex-wrap border-t border-line">
           <button
-            onClick={() => openReplay({ pmuDate, R, C, label: `${course.hippodrome} R${R}C${C}` })}
+            onClick={() => openRaceCard(course)}
+            className="btn-ghost text-sm"
+            title="Vue condensée façon programme papier (imprimable / mobile)"
+          >
+            🃏 Carte de course
+          </button>
+          <button
+            onClick={() => openReplay({
+              pmuDate, R, C,
+              label: `${course.hippodrome} R${R}C${C}`,
+              comment: report?.commentaire || null,
+              runners: arrivee && parts
+                ? arrivee
+                    .map((a) => {
+                      const p = parts.find((x) => x.num === a.num)
+                      return p?.commentaire ? { pos: a.position, num: a.num, nom: p.nom, comment: p.commentaire } : null
+                    })
+                    .filter(Boolean)
+                : null,
+            })}
             className="btn-ghost text-sm"
             title="Replay intégré (lecteur PMU)"
           >

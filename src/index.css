@@ -52,3 +52,14 @@
 .dark .text-rose-700, .dark .text-rose-800 { color: #fb7185; }
 .dark .bg-rose-50 { background-color: rgba(244, 63, 94, 0.14); }
 .dark .border-rose-200 { border-color: rgba(244, 63, 94, 0.35); }
+
+/* Impression : ne garder que la « carte de course ». On masque la navigation, les
+   panneaux flottants et tout ce qui porte .no-print, et on neutralise les fonds
+   sombres pour économiser l'encre. */
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff !important; }
+  .card { box-shadow: none !important; border-color: #ccc !important; }
+  .banner-green { background: #0f5132 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .chip { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
