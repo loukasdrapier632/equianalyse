@@ -1,6 +1,31 @@
 import { describe, it, expect } from 'vitest'
 import { computeDecharges, handicapWeightRanks } from '../src/services/pmu.js'
-import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle, hippodromeAffinity } from '../src/services/stats.js'
+import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle, hippodromeAffinity, lastRunExcuse } from '../src/services/stats.js'
+
+describe('lastRunExcuse (« à pardonner » : incident à la dernière sortie)', () => {
+  it('signale un incident en tête de musique (D/T/A/R)', () => {
+    expect(lastRunExcuse('Da3a1a')).toEqual({ code: 'D', label: 'Disqualifié' })
+    expect(lastRunExcuse('Tp5p').code).toBe('T')
+    expect(lastRunExcuse('Ah2h').code).toBe('A')
+    expect(lastRunExcuse('Rs0s').code).toBe('R')
+  })
+  it('ne déclenche pas sur une vraie place, même mauvaise', () => {
+    expect(lastRunExcuse('9a2a1a')).toBeNull()
+    expect(lastRunExcuse('0p3p')).toBeNull() // 0 = non placé, pas un incident
+  })
+  it('regarde la course la PLUS récente (1er token), pas une ancienne', () => {
+    expect(lastRunExcuse('1a2aDa')).toBeNull()   // incident ancien -> pas d'excuse
+    expect(lastRunExcuse('Da(25)1a').code).toBe('D')
+  })
+  it('ignore un marqueur d’année en tête', () => {
+    expect(lastRunExcuse('(25)Da1a').code).toBe('D')
+    expect(lastRunExcuse('(25)5a1a')).toBeNull()
+  })
+  it('renvoie null sur entrée vide', () => {
+    expect(lastRunExcuse('')).toBeNull()
+    expect(lastRunExcuse(null)).toBeNull()
+  })
+})
 
 describe('computeDecharges (déduction par offset poids/valeur)', () => {
   it('déduit la décharge depuis l’offset de référence de la course', () => {

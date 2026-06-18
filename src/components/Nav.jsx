@@ -17,6 +17,7 @@ const TABS = [
   ['baisses', 'Baisses', '📉'],
   ['racheter', 'À racheter', '⭐'],
   ['tendances', 'Tendances', '🔥'],
+  ['agenda', 'Agenda', '🗓️'],
   ['analyseia', 'Analyse IA', '🤖'],
   ['fiabilite', 'Fiabilité', '🎯'],
   ['media', 'Média', '📰'],

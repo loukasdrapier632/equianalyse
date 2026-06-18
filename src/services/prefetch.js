@@ -15,6 +15,7 @@ export const load = {
   racheter: () => import('../tabs/Racheter.jsx'),
   quinte: () => import('../tabs/Quinte.jsx'),
   tendances: () => import('../tabs/Tendances.jsx'),
+  agenda: () => import('../tabs/Agenda.jsx'),
   analyseia: () => import('../tabs/AnalyseIA.jsx'),
   fiabilite: () => import('../tabs/Fiabilite.jsx'),
   media: () => import('../tabs/Media.jsx'),

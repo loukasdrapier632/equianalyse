@@ -463,6 +463,24 @@ export function raceSpeed(durationMs, distanceM) {
   return { mps, kmh: mps * 3.6, secPerKm: 1000 / mps }
 }
 
+// --- « À pardonner » : excuse de la dernière sortie ---------------------------
+// Repère un INCIDENT (et non un vrai classement) à la PLUS RÉCENTE ligne de
+// musique : D = disqualifié · T = tombé · A = arrêté · R = a refusé/rétrogradé.
+// La mauvaise « place » affichée ne reflète alors pas la valeur du cheval : la
+// ligne est à oublier. 100 % basé sur la musique PMU réelle (1er token = + récent).
+const INCIDENT_LBL = { D: 'Disqualifié', T: 'Tombé', A: 'Arrêté', R: 'A refusé / rétrogradé' }
+
+export function lastRunExcuse(musique) {
+  if (!musique) return null
+  // 1er token = course la plus récente : <position|incident><lettre de discipline>.
+  // Un marqueur d'année « (25) » n'est pas suivi d'une lettre, donc il est ignoré.
+  const m = String(musique).match(/(\d+|[DTAR])[a-z]/i)
+  if (!m) return null
+  const code = m[1].toUpperCase()
+  if (!INCIDENT_LBL[code]) return null // une vraie place (chiffre) n'est pas une excuse
+  return { code, label: INCIDENT_LBL[code] }
+}
+
 // Musique PMU ("9p2p9p6p(25)9p") -> score de forme 0-1 (positions réelles publiées).
 export function musiqueScore(musique) {
   if (!musique) return null

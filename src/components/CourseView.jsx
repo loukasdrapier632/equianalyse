@@ -12,7 +12,7 @@ import { metres, cote as fmtCote, euros } from '../utils/format.js'
 import { indexParticipants, indexResult } from '../services/horsesDB.js'
 import { recordOdds, oddsMovement, oddsHistory, oddsMovers } from '../services/odds.js'
 import { evaluateOdds } from '../services/alerts.js'
-import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, hippodromeAffinity, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm } from '../services/stats.js'
+import { layoffInfo, courseProfile, terrainAffinity, isAffinityStrong, hippodromeAffinity, terrainOutlook, unluckyRun, raceSpeed, fmtReductionKm, lastRunExcuse } from '../services/stats.js'
 import { equidiaCourseUrl, EQUIDIA_GRAND_DIRECT } from '../services/equidia.js'
 import { bzhCourse, equidiaNotes, trackingReport, trackingData } from '../services/external.js'
 import { useApp } from './AppContext.jsx'
@@ -469,6 +469,8 @@ function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh, eqNote }) {
     [history, outlook]
   )
   const equip = useMemo(() => equipementChips(p), [p])
+  // « À pardonner » : dernière sortie soldée par un incident (D/T/A/R), pas un classement.
+  const excuse = useMemo(() => lastRunExcuse(p.musique), [p.musique])
   // Contexte enrichi pour la fiche cheval : conditions du jour (verdicts) + allocation (catégorie).
   const horseCtx = { ...ctx, hippodrome: cond?.hippodrome, distance: cond?.distance, terrain: cond?.terrain, allocation: cond?.allocation }
   // Écurie en forme : taux de victoire récent de l'entraîneur (stat turf.bzh, factuelle).
@@ -481,16 +483,16 @@ function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh, eqNote }) {
     hippoAff,
     affinity, affinityStrong: isAffinityStrong(affinity),
     futureAffinity, futureAffinityStrong: isAffinityStrong(futureAffinity),
-    equip, horseCtx, ecurieForme, value,
+    equip, horseCtx, ecurieForme, value, excuse,
   }
 }
 
 // Pastilles signalétiques d'un partant (rentrée, équipement, écurie, profil, terrain,
 // note Equidia). Renvoie null si rien à signaler. `className` stylise le conteneur.
 function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
-  const { layoff, equip, ecurieForme, profile, profileStrong, hippoAff, affinity, affinityStrong, futureAffinity, futureAffinityStrong, value } = ins
+  const { layoff, equip, ecurieForme, profile, profileStrong, hippoAff, affinity, affinityStrong, futureAffinity, futureAffinityStrong, value, excuse } = ins
   const hasAny = !!(layoff?.isReappearance || (layoff && layoff.days != null) || equip.length ||
-    ecurieForme || profileStrong || hippoAff?.verdict || affinityStrong || futureAffinityStrong || eqNote?.note || value)
+    ecurieForme || profileStrong || hippoAff?.verdict || affinityStrong || futureAffinityStrong || eqNote?.note || value || excuse)
   if (!hasAny) return null
   return (
     <span className={`inline-flex items-center gap-1 flex-wrap ${className}`}>
@@ -579,6 +581,14 @@ function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
           title={`La presse Equidia l'estime à ${value.coteJournaliste}/1 ; le marché le laisse à ${value.cote}/1 (×${value.ratio}). Sous-coté par le public.`}
         >
           💎 Sous-coté (presse {value.coteJournaliste}/1)
+        </span>
+      )}
+      {excuse && (
+        <span
+          className="chip bg-amber-100 text-amber-800 text-[10px]"
+          title={`Dernière sortie : ${excuse.label.toLowerCase()} — incident, pas un vrai classement. Mauvaise place à oublier.`}
+        >
+          🙈 À pardonner
         </span>
       )}
     </span>
