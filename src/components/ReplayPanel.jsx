@@ -1,21 +1,48 @@
 // Lecteur replay flottant, façon « picture-in-picture » PMU : reste dans l'app,
-// pas de fenêtre externe. On embarque la page replay PMU en iframe SANDBOXÉE
-// (allow-scripts + allow-same-origin SANS allow-top-navigation → neutralise le
-// frame-busting du SPA PMU). La vidéo elle-même peut exiger une connexion PMU :
-// d'où les liens de repli « ouvrir ↗ » toujours visibles.
-import { useState } from 'react'
+// pas de fenêtre externe.
+//
+// Replay d'une course : on résout le MP4 DIRECT via Equidia (chaîne publique,
+// sans login — voir /api/replay) et on le joue dans un <video autoplay> → la
+// vidéo démarre toute seule au clic. Si la résolution échoue (course trop
+// ancienne, indispo…), on retombe sur la page replay PMU embarquée en iframe.
+//
+// Les autres cas (PDF tracking, Le Grand Direct) gardent l'iframe : ils passent
+// une `url` directe via openReplay({ url, ... }).
+import { useState, useEffect } from 'react'
 import { useApp } from './AppContext.jsx'
-import { pmuReplayUrl, equidiaCourseUrl } from '../services/equidia.js'
+import { pmuReplayUrl, equidiaCourseUrl, fetchReplay } from '../services/equidia.js'
 
 export default function ReplayPanel() {
   const { replay, closeReplay } = useApp()
   const [big, setBig] = useState(false)
-  if (!replay) return null
-  const { pmuDate, R, C, label, url, kind } = replay
+  // État de résolution du MP4 direct : null tant qu'on charge, puis l'objet
+  // { src, poster, ... } ou false si on bascule sur l'iframe de repli.
+  const [video, setVideo] = useState(null)
+  const [loading, setLoading] = useState(false)
+
+  const { pmuDate, R, C, label, url, kind } = replay || {}
   const isPdf = kind === 'pdf'
-  // Soit une URL directe (PDF tracking, Le Grand Direct), soit le replay PMU.
-  const src = url || pmuReplayUrl(pmuDate, R, C)
+  // Cas « course » : pas d'url directe fournie → on tente la vidéo Equidia.
+  const isCourse = !url && pmuDate && R != null && C != null
+
+  useEffect(() => {
+    if (!isCourse) { setVideo(false); return }
+    let alive = true
+    setVideo(null)
+    setLoading(true)
+    fetchReplay(pmuDate, R, C)
+      .then((v) => { if (alive) setVideo(v || false) })
+      .finally(() => { if (alive) setLoading(false) })
+    return () => { alive = false }
+  }, [isCourse, pmuDate, R, C])
+
+  if (!replay) return null
+
+  // Source de l'iframe de repli (PDF, Grand Direct, ou page PMU si pas de MP4).
+  const iframeSrc = url || pmuReplayUrl(pmuDate, R, C)
   const title = isPdf ? '📊 Tracking' : '▶ Replay'
+  // On affiche le lecteur vidéo dès qu'on a une source MP4 résolue.
+  const showVideo = isCourse && video && video.src
 
   return (
     <div
@@ -28,7 +55,7 @@ export default function ReplayPanel() {
         <span className="truncate text-white/85 text-xs">{label || `R${R}C${C}`}</span>
         <div className="ml-auto flex items-center gap-1">
           <a
-            href={src} target="_blank" rel="noreferrer"
+            href={showVideo ? video.src : iframeSrc} target="_blank" rel="noreferrer"
             className="chip border border-white/30 text-white hover:bg-white/10 text-[11px]"
             title="Ouvrir dans un onglet"
           >↗</a>
@@ -44,30 +71,49 @@ export default function ReplayPanel() {
           >✕</button>
         </div>
       </div>
-      {/* PDF (tracking) : iframe NON sandboxée pour laisser le viewer PDF du
-          navigateur fonctionner (source = notre proxy same-origin, donc sûr). */}
-      <iframe
-        src={src}
-        title={isPdf ? `Tracking ${label || ''}` : `Replay ${label || ''}`}
-        className={`flex-1 w-full ${isPdf ? 'bg-white' : 'bg-black'}`}
-        sandbox={isPdf ? undefined : 'allow-scripts allow-same-origin allow-forms allow-popups allow-presentation'}
-        allow="autoplay; fullscreen; picture-in-picture"
-        referrerPolicy="no-referrer"
-      />
+
+      {showVideo ? (
+        // Vidéo directe : démarre automatiquement (muted pour satisfaire les
+        // politiques d'autoplay des navigateurs ; l'utilisateur remet le son).
+        <video
+          key={video.src}
+          src={video.src}
+          poster={video.poster || undefined}
+          className="flex-1 w-full bg-black"
+          controls
+          autoPlay
+          muted
+          playsInline
+        />
+      ) : isCourse && (loading || video === null) ? (
+        <div className="flex-1 w-full bg-black grid place-items-center text-white/70 text-sm">
+          <span className="animate-pulse">Chargement de la vidéo…</span>
+        </div>
+      ) : (
+        // Repli : PDF (iframe non sandboxée pour le viewer PDF), Grand Direct, ou
+        // page replay PMU si aucun MP4 n'a pu être résolu.
+        <iframe
+          src={iframeSrc}
+          title={isPdf ? `Tracking ${label || ''}` : `Replay ${label || ''}`}
+          className={`flex-1 w-full ${isPdf ? 'bg-white' : 'bg-black'}`}
+          sandbox={isPdf ? undefined : 'allow-scripts allow-same-origin allow-forms allow-popups allow-presentation'}
+          allow="autoplay; fullscreen; picture-in-picture"
+          referrerPolicy="no-referrer"
+        />
+      )}
+
       <div className="px-3 py-1 text-[10px] text-muted bg-page/70 border-t border-line">
         {isPdf ? (
-          <a href={src} target="_blank" rel="noreferrer" className="underline">Ouvrir le PDF ↗</a>
+          <a href={iframeSrc} target="_blank" rel="noreferrer" className="underline">Ouvrir le PDF ↗</a>
+        ) : showVideo ? (
+          <>Replay Equidia · <a href={video.src} target="_blank" rel="noreferrer" className="underline">ouvrir la vidéo ↗</a></>
+        ) : url ? (
+          <a href={url} target="_blank" rel="noreferrer" className="underline">Ouvrir ↗</a>
         ) : (
           <>
             Vidéo absente (connexion requise) ?{' '}
-            {url ? (
-              <a href={url} target="_blank" rel="noreferrer" className="underline">Ouvrir ↗</a>
-            ) : (
-              <>
-                <a href={src} target="_blank" rel="noreferrer" className="underline">PMU ↗</a>{' · '}
-                <a href={equidiaCourseUrl(pmuDate, R, C)} target="_blank" rel="noreferrer" className="underline">Equidia ↗</a>
-              </>
-            )}
+            <a href={iframeSrc} target="_blank" rel="noreferrer" className="underline">PMU ↗</a>{' · '}
+            <a href={equidiaCourseUrl(pmuDate, R, C)} target="_blank" rel="noreferrer" className="underline">Equidia ↗</a>
           </>
         )}
       </div>

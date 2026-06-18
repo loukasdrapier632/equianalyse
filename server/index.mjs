@@ -110,6 +110,46 @@ app.get(/^\/api\/pmu\/(offline|online)\/(.+)$/, async (req, res) => {
   }
 })
 
+// --- Replay vidéo Equidia (chaîne 100% publique -> MP4 direct, sans login) ----
+// Equidia expose, sans authentification, de quoi reconstituer l'URL jouable d'un
+// replay de course (les vidéos PMU sont libres). Chaîne en 3 temps :
+//   1. /courses/{iso}/R/C            -> video_course_nom (ex "20260617_..._00000HR")
+//   2. /videos-store/player/{nom}    -> video_url (URL Hexaglobe SIGNÉE, ~24 h) + thumbnail
+//   3. GET video_url                 -> { mp4:{240..720}, hls, master } (CDN vide.io)
+// On renvoie un MP4 direct -> le front le joue dans un <video autoplay>, donc la
+// vidéo démarre seule. L'URL signée expire (~24 h) : on ne cache que brièvement.
+const EQ_API = 'https://api.equidia.fr/api/public'
+const EQ_HDRS = { Referer: 'https://www.equidia.fr/', Origin: 'https://www.equidia.fr' }
+app.get('/api/replay/:date/:R/:C', async (req, res) => {
+  const { date, R, C } = req.params
+  if (!/^\d{8}$/.test(date) || !/^\d{1,2}$/.test(R) || !/^\d{1,2}$/.test(C)) {
+    return res.status(400).json({ available: false, error: 'paramètres invalides' })
+  }
+  const ck = `replay:${date}:${R}:${C}`
+  const hit = cacheGet(ck)
+  if (hit) return res.json(hit)
+  const iso = `${date.slice(4)}-${date.slice(2, 4)}-${date.slice(0, 2)}`
+  try {
+    // nom de la vidéo (stable une fois la course courue) -> cache long
+    const course = await fetchUpstream(`${EQ_API}/courses/${iso}/R${R}/C${C}`, { ttl: 6 * 3600e3, headers: EQ_HDRS })
+    const nom = course?.video_course_nom
+    if (!nom) return res.status(404).json({ available: false, reason: 'replay indisponible' })
+    // URL signée + flux : on NE cache PAS (signature à durée de vie limitée)
+    const player = await fetchUpstream(`${EQ_API}/videos-store/player/${encodeURIComponent(nom)}`, { headers: EQ_HDRS })
+    if (!player?.video_url) return res.status(404).json({ available: false, reason: 'lecteur indisponible' })
+    const streams = await fetchUpstream(player.video_url, { headers: EQ_HDRS })
+    const mp4 = streams?.mp4 || {}
+    // Meilleure qualité MP4 dispo, repli HLS/master sinon.
+    const src = ['720', '540', '480', '360', '240'].map((q) => mp4[q]).find(Boolean) || streams?.master || streams?.hls || null
+    if (!src) return res.status(404).json({ available: false, reason: 'flux introuvable' })
+    const out = { available: true, src, mp4, hls: streams?.hls || null, poster: player.thumbnail || null, duree: course.video_course_duree_video || null }
+    cacheSet(ck, out, 20 * 60e3) // 20 min (bien en deçà de l'expiration de la signature)
+    res.json(out)
+  } catch (e) {
+    res.status(e.status === 404 ? 404 : 502).json({ available: false, error: String(e.message || e) })
+  }
+})
+
 // --- Engagements à venir : index "nom de cheval -> ses courses du jour" --------
 // PMU ne donne pas les partants dans le programme : on scanne chaque course (1 req
 // throttlée + cachée 6h par course, donc une 2e tentative après timeout est rapide).
