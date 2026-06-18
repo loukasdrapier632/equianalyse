@@ -93,14 +93,16 @@ export default function Nav() {
               </button>
             </div>
           </div>
-          {/* Barre d'onglets : desktop uniquement (mobile = barre du bas). */}
-          <nav className="hidden md:flex gap-1 overflow-x-auto pb-2 -mb-px">
+          {/* Barre d'onglets : desktop uniquement (mobile = barre du bas).
+              Les onglets passent à la ligne (wrap) pour rester tous sur le bandeau vert,
+              sans barre de défilement horizontale. */}
+          <nav className="hidden md:flex flex-wrap gap-x-1 gap-y-1 pb-2">
             {TABS.map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => setTab(id)}
                 onPointerDown={() => prefetchTab(id)}
-                className={`heading text-sm px-4 py-1.5 rounded-t-lg whitespace-nowrap transition ${
+                className={`heading text-sm px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
                   tab === id ? 'bg-gold text-ink font-semibold' : 'text-white/85 hover:bg-white/10'
                 }`}
               >
