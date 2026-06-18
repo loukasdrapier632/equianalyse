@@ -306,10 +306,11 @@ app.get('/api/equidia/notes/:date/:R/:C', async (req, res) => {
     }
     for (const m of html.matchAll(/"note_numerique":(-?\d+|null),"cote_journaliste":(-?\d+|null),"num_partant":(\d+)/g)) {
       const num = Number(m[3])
-      if (notes[num]) {
-        notes[num].noteEquidia = m[1] === 'null' ? null : Number(m[1])
-        notes[num].coteJournaliste = m[2] === 'null' ? null : Number(m[2])
-      }
+      // La note/cote du journaliste vaut même sans texte d'analyse (signal
+      // « sous-coté » côté front) : on crée l'entrée si elle manque.
+      if (!notes[num]) notes[num] = { num }
+      notes[num].noteEquidia = m[1] === 'null' ? null : Number(m[1])
+      notes[num].coteJournaliste = m[2] === 'null' ? null : Number(m[2])
     }
     const list = Object.values(notes)
     if (!list.length) throw new Error('aucune note avant-course publiée pour cette course')

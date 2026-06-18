@@ -425,7 +425,19 @@ function ReunionSidebar({ siblings, R, C, hippodrome, onSelect }) {
 
 // Données dérivées d'un partant (cote/mouvement, historique, profils, équipement…),
 // partagées par la ligne de tableau (desktop) ET la carte (mobile).
-function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh }) {
+// « Sous-coté » : la cote du marché est nettement plus longue que l'estimation
+// du journaliste Equidia → la presse le juge meilleur que ne le dit le public.
+// On exige un cheval que la presse tient pour un vrai prétendant (cote presse
+// courte) et un écart marché net. Renvoie null sinon. Données 100 % réelles.
+function coteValue(cote, coteJournaliste) {
+  if (cote == null || coteJournaliste == null || coteJournaliste <= 0) return null
+  if (coteJournaliste > 12 || cote < 3) return null // ni outsider presse, ni favori marché
+  const ratio = cote / coteJournaliste
+  if (ratio < 1.7) return null
+  return { coteJournaliste, cote, ratio: Math.round(ratio * 10) / 10 }
+}
+
+function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh, eqNote }) {
   const mv = oddsMovement(ctx.pmuDate, ctx.R, ctx.C, p.num, p.cote)
   const history = useMemo(() => (perfs ? extractHorseHistory(perfs, p.nom) : null), [perfs, p.nom])
   const layoff = useMemo(() => (history ? layoffInfo(history, pmuToIso(ctx.pmuDate)) : null), [history, ctx.pmuDate])
@@ -443,21 +455,23 @@ function usePartantInsights(p, { ctx, perfs, cond, outlook, bzh }) {
   // Écurie en forme : taux de victoire récent de l'entraîneur (stat turf.bzh, factuelle).
   const ts = bzh?.horses?.find((h) => h.num === p.num)?.trainerStats
   const ecurieForme = ts?.tauxVictoire != null && ts.tauxVictoire >= 25 && (ts.courses || 0) >= 10 ? ts : null
+  // Valeur « sous-coté » : cote marché vs cote du journaliste Equidia.
+  const value = useMemo(() => coteValue(p.cote, eqNote?.coteJournaliste), [p.cote, eqNote])
   return {
     mv, history, layoff, profile, profileStrong: isProfileStrong(profile),
     hippoAff,
     affinity, affinityStrong: isAffinityStrong(affinity),
     futureAffinity, futureAffinityStrong: isAffinityStrong(futureAffinity),
-    equip, horseCtx, ecurieForme,
+    equip, horseCtx, ecurieForme, value,
   }
 }
 
 // Pastilles signalétiques d'un partant (rentrée, équipement, écurie, profil, terrain,
 // note Equidia). Renvoie null si rien à signaler. `className` stylise le conteneur.
 function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
-  const { layoff, equip, ecurieForme, profile, profileStrong, hippoAff, affinity, affinityStrong, futureAffinity, futureAffinityStrong } = ins
+  const { layoff, equip, ecurieForme, profile, profileStrong, hippoAff, affinity, affinityStrong, futureAffinity, futureAffinityStrong, value } = ins
   const hasAny = !!(layoff?.isReappearance || (layoff && layoff.days != null) || equip.length ||
-    ecurieForme || profileStrong || hippoAff?.verdict || affinityStrong || futureAffinityStrong || eqNote?.note)
+    ecurieForme || profileStrong || hippoAff?.verdict || affinityStrong || futureAffinityStrong || eqNote?.note || value)
   if (!hasAny) return null
   return (
     <span className={`inline-flex items-center gap-1 flex-wrap ${className}`}>
@@ -540,6 +554,14 @@ function PartantChips({ ins, cond, outlook, eqNote, className = '' }) {
           📝 Avant course{eqNote.noteEquidia != null ? ` · note ${eqNote.noteEquidia}/5` : ''}
         </span>
       )}
+      {value && (
+        <span
+          className="chip bg-violet-100 text-violet-800 text-[10px]"
+          title={`La presse Equidia l'estime à ${value.coteJournaliste}/1 ; le marché le laisse à ${value.cote}/1 (×${value.ratio}). Sous-coté par le public.`}
+        >
+          💎 Sous-coté (presse {value.coteJournaliste}/1)
+        </span>
+      )}
     </span>
   )
 }
@@ -587,7 +609,7 @@ function PartantExpanded({ p, ctx, cond, perfs, ins, eqNote }) {
 
 // Ligne de tableau d'un partant (desktop ≥ sm).
 function PartantRow({ p, ctx, perfs, bzh, cond, hasValeur, decharge, outlook, soloJockey, eqNote, expanded, onExpand, openHorse }) {
-  const ins = usePartantInsights(p, { ctx, perfs, cond, outlook, bzh })
+  const ins = usePartantInsights(p, { ctx, perfs, cond, outlook, bzh, eqNote })
   const { mv, horseCtx } = ins
   const jkProps = soloJockey
     ? { className: 'text-rose-600 font-semibold', title: 'Ce jockey ne monte qu’une seule fois sur la réunion' }
@@ -661,7 +683,7 @@ function PartantRow({ p, ctx, perfs, bzh, cond, hasValeur, decharge, outlook, so
 // Carte d'un partant (mobile < sm) : lisible au pouce, cote bien visible, dépliage
 // pleine largeur. Toute la zone droite (cote + chevron) est une grande cible tactile.
 function PartantCard({ p, ctx, perfs, bzh, cond, decharge, outlook, soloJockey, eqNote, expanded, onExpand, openHorse }) {
-  const ins = usePartantInsights(p, { ctx, perfs, cond, outlook, bzh })
+  const ins = usePartantInsights(p, { ctx, perfs, cond, outlook, bzh, eqNote })
   const { mv, horseCtx } = ins
   const jkProps = soloJockey
     ? { className: 'text-rose-600 font-semibold', title: 'Ce jockey ne monte qu’une seule fois sur la réunion' }
