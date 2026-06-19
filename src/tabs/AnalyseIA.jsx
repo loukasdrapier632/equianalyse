@@ -13,11 +13,15 @@ import { Section, Spinner, EmptyState, Badge } from '../components/ui.jsx'
 import { FormScatter } from '../components/charts.jsx'
 import { useApp } from '../components/AppContext.jsx'
 import TurfostatsPanel from '../components/TurfostatsPanel.jsx'
+import FiltresAvances from '../components/FiltresAvances.jsx'
 
 export default function AnalyseIA() {
   const pmuDate = toPmuDate()
   const [courses, setCourses] = useState(null)
   const [courseId, setCourseId] = useState('')
+  const [model, setModel] = useState(null)
+  // null = aucun filtre actif (tout affiché) ; Set<num> = partants retenus.
+  const [allowed, setAllowed] = useState(null)
 
   useEffect(() => {
     getProgramme(pmuDate).then((p) => {
@@ -28,6 +32,17 @@ export default function AnalyseIA() {
   }, [pmuDate])
 
   const course = useMemo(() => courses?.find((c) => c.id === courseId), [courses, courseId])
+
+  // Modèle de course construit UNE fois ici, partagé par le panneau de filtres,
+  // l'assistant et la vue croisée (évite 3 fetchs identiques).
+  useEffect(() => {
+    if (!course) { setModel(null); return }
+    let dead = false
+    setModel(null)
+    setAllowed(null)
+    buildCourseModel(pmuDate, course).then((m) => !dead && setModel(m))
+    return () => { dead = true }
+  }, [pmuDate, course?.R, course?.C]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="space-y-4">
@@ -45,28 +60,27 @@ export default function AnalyseIA() {
         )}
       </div>
 
-      {course && <CourseChat pmuDate={pmuDate} course={course} />}
-      {course && <CrossView pmuDate={pmuDate} course={course} />}
+      {course && model && (
+        <FiltresAvances key={courseId} rows={model.rows} course={course} onChange={setAllowed} />
+      )}
+      {course && <CourseChat pmuDate={pmuDate} course={course} model={model} />}
+      {course && <CrossView pmuDate={pmuDate} course={course} model={model} allowed={allowed} />}
       {course && <div className="card"><TurfostatsPanel course={{ ...course, pmuDate }} /></div>}
-      {course && <BzhSection pmuDate={pmuDate} course={course} />}
+      {course && <BzhSection pmuDate={pmuDate} course={course} allowed={allowed} />}
       <EloRanking pmuDate={pmuDate} />
     </div>
   )
 }
 
 // --- Vue croisée : score de confiance EquiAnalyse (PMU + ELO BZH) -----------------
-function CrossView({ pmuDate, course }) {
+function CrossView({ pmuDate, course, model, allowed }) {
   const { openHorse } = useApp()
-  const [model, setModel] = useState(null)
 
-  useEffect(() => {
-    let dead = false
-    setModel(null)
-    buildCourseModel(pmuDate, course).then((m) => !dead && setModel(m))
-    return () => { dead = true }
-  }, [pmuDate, course.R, course.C]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const rows = model?.rows
+  const allRows = model?.rows
+  const rows = useMemo(
+    () => (allRows && allowed ? allRows.filter((r) => allowed.has(r.num)) : allRows),
+    [allRows, allowed]
+  )
   const bzh = model?.bzh
   const scatter = (rows || []).filter((r) => r.forme != null && (r.elo != null || r.cote != null))
     .map((r) => ({ nom: r.nom, x: r.elo ?? r.cote, y: r.forme }))
@@ -74,14 +88,22 @@ function CrossView({ pmuDate, course }) {
   return (
     <Section
       title="🟡 Vue croisée — score de confiance EquiAnalyse"
-      right={<Badge className="bg-green-soft text-green">{bzh?.available ? '✓ PMU + Turf BZH' : '✓ Données réelles PMU'}</Badge>}
+      right={
+        <div className="flex items-center gap-1.5">
+          {allowed && <Badge className="bg-gold-soft text-gold-deep">🎛️ {rows?.length ?? 0}/{allRows?.length ?? 0} filtrés</Badge>}
+          <Badge className="bg-green-soft text-green">{bzh?.available ? '✓ PMU + Turf BZH' : '✓ Données réelles PMU'}</Badge>
+        </div>
+      }
     >
       <p className="text-xs text-muted mb-3">
         Composantes réellement disponibles : cote PMU, musique officielle, historique réel
         {bzh?.available ? ', ELO Turf BZH' : ''}. Poids renormalisés — rien n'est inventé.
       </p>
       {!rows && <Spinner label="Croisement des sources…" />}
-      {rows && (
+      {rows && !rows.length && (
+        <EmptyState icon="🎛️" title="Aucun partant ne correspond aux filtres" hint="Élargissez ou réinitialisez vos critères dans « Filtres avancés »." />
+      )}
+      {rows && rows.length > 0 && (
         <>
           <div className="overflow-x-auto">
             <table className="w-full">
@@ -145,7 +167,7 @@ export function EloBadge({ elo, norm }) {
 }
 
 // --- Turf BZH : table IA complète pour la course sélectionnée ---------------------
-function BzhSection({ pmuDate, course }) {
+function BzhSection({ pmuDate, course, allowed }) {
   const [data, setData] = useState(null)
   useEffect(() => {
     let dead = false
@@ -153,6 +175,11 @@ function BzhSection({ pmuDate, course }) {
     bzhCourse(pmuDate, course.R, course.C).then((d) => !dead && setData(d))
     return () => { dead = true }
   }, [pmuDate, course.R, course.C])
+
+  const horses = useMemo(
+    () => (data?.horses && allowed ? data.horses.filter((h) => allowed.has(h.num)) : data?.horses),
+    [data, allowed]
+  )
 
   return (
     <Section
@@ -163,7 +190,10 @@ function BzhSection({ pmuDate, course }) {
       {data && !data.available && (
         <EmptyState icon="📡" title="Données ELO indisponibles" hint={`turf.bzh inaccessible pour cette course (${data.reason}). Aucune donnée simulée n'est affichée.`} />
       )}
-      {data?.available && (
+      {data?.available && !horses.length && (
+        <EmptyState icon="🎛️" title="Aucun partant ne correspond aux filtres" hint="Élargissez ou réinitialisez vos critères dans « Filtres avancés »." />
+      )}
+      {data?.available && horses.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -176,7 +206,7 @@ function BzhSection({ pmuDate, course }) {
               </tr>
             </thead>
             <tbody>
-              {data.horses.map((h) => {
+              {horses.map((h) => {
                 const all = data.horses.map((x) => x.eloCheval)
                 return (
                   <tr key={h.num} className="hover:bg-green-soft/40" title={h.resume?.slice(0, 300)}>
@@ -259,20 +289,15 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-
 
 const SUGGESTIONS = ['Quel est ton pronostic ?', 'Qui est le favori ?', 'Y a-t-il un outsider intéressant ?', 'Meilleur ELO ?', 'Cheval en forme ?']
 
-function CourseChat({ pmuDate, course }) {
+function CourseChat({ pmuDate, course, model }) {
   const { openHorse } = useApp()
-  const [model, setModel] = useState(null)
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const scrollRef = useRef(null)
 
   useEffect(() => {
-    let dead = false
-    setModel(null)
     setMessages([{ from: 'bot', text: `Pose-moi une question sur la course R${course.R}C${course.C} à ${course.hippodrome}. Je réponds uniquement à partir des données réelles (cote, ELO, forme, score).` }])
-    buildCourseModel(pmuDate, course).then((m) => !dead && setModel(m))
-    return () => { dead = true }
-  }, [pmuDate, course.R, course.C]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [course.R, course.C]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight) }, [messages])
 

@@ -23,6 +23,9 @@ export async function buildCourseModel(pmuDate, course) {
     const eloNorm = e && elos ? eloRank(e.eloCheval, elos.map((h) => h.eloCheval)) : null
     return {
       ...p,
+      // Historique réel PMU du cheval — exposé pour les filtres avancés
+      // (stats 12 mois, hippodrome, rentrée/actif) de l'onglet Analyse IA.
+      history: history || [],
       forme: musiqueScore(p.musique),
       elo: e?.eloCheval ?? null,
       eloNorm,
