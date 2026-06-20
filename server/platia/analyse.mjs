@@ -1,0 +1,229 @@
+// Orchestrateur : assemble PMU + Geny + critères déterministes + synthèse Claude
+// pour une course, et persiste le résultat sur disque (cache permanent).
+import { diskGet, diskSet } from './cache.mjs'
+import { getProgramme, getParticipants, getPerformances } from './pmu.mjs'
+import { dayCourses, matchCourse, coursePartants, ficheCheval, statsPersonne } from './geny.mjs'
+import { detectType } from './detect.mjs'
+import { normName } from './parsers.mjs'
+import { runClaude, extractJson } from './claude.mjs'
+import { batchSireRatings, scoreOrigines } from './sires.mjs'
+import {
+  formePersonne, dernieresPerfs, aptitudeTerrain, reussiteHippodrome,
+  valeurHandicap, lignesReference, musiqueScore, premierHandicap,
+  scoreGlobal, terrainBucket,
+} from './criteres.mjs'
+
+// Poids des critères par algo (renormalisés sur les critères présents).
+// Valeurs initiales raisonnées — à affiner sur des courses réelles.
+const POIDS = {
+  inedits: { origines: 40, entraineur: 35, jockey: 25 },
+  handicap: { dernieresPerfs: 22, valeur: 16, terrain: 14, lignes: 12, hippodrome: 9, entraineur: 12, jockey: 8, musique: 7 },
+  conditions: { dernieresPerfs: 28, lignes: 18, terrain: 14, hippodrome: 8, entraineur: 14, jockey: 10, musique: 8 },
+}
+
+const LABELS = {
+  origines: 'Origines (lignée)', dernieresPerfs: 'Dernières perfs', valeur: 'Valeur handicap',
+  terrain: 'Aptitude terrain', lignes: 'Lignes de référence', hippodrome: 'Hippodrome du jour',
+  entraineur: 'Forme entraîneur', jockey: 'Forme jockey', musique: 'Musique',
+}
+
+const keyOf = (d, R, C) => `${d}_r${R}c${C}`
+
+export function getAnalyse(dateISO, R, C) {
+  return diskGet('analyses', keyOf(dateISO, R, C))
+}
+
+export async function analyseCourse(dateISO, R, C, { terrain = null, force = false, ia = true } = {}) {
+  if (!force) {
+    const hit = getAnalyse(dateISO, R, C)
+    if (hit) return hit
+  }
+
+  // --- 1. Données PMU ---------------------------------------------------------
+  const prog = await getProgramme(dateISO)
+  const reunion = (prog.programme?.reunions || []).find((r) => r.numOfficiel === Number(R))
+  if (!reunion) throw new Error(`Réunion R${R} introuvable le ${dateISO}`)
+  const course = (reunion.courses || []).find((c) => c.numOrdre === Number(C))
+  if (!course) throw new Error(`Course C${C} introuvable en R${R}`)
+
+  const partData = await getParticipants(dateISO, R, C)
+  const partants = (partData.participants || []).filter((p) => p.statut !== 'NON_PARTANT')
+  const perfsPmu = await getPerformances(dateISO, R, C)
+  const type = detectType(course, partData.participants || [])
+
+  // --- 2. Données Geny (fiches chevaux + course du jour) -----------------------
+  const hippoLib = reunion.hippodrome?.libelleCourt || reunion.hippodrome?.libelleLong || ''
+  let genyParts = new Map()
+  let genyCourseId = null
+  try {
+    const gCourses = await dayCourses(dateISO)
+    const gc = matchCourse(gCourses, hippoLib, course.libelle)
+    if (gc) {
+      genyCourseId = gc.genyCourseId
+      for (const gp of await coursePartants(gc.url)) genyParts.set(normName(gp.nom), gp)
+    }
+  } catch { /* Geny indisponible : les critères concernés seront null */ }
+
+  const fiches = new Map()
+  let terrainAuto = null
+  for (const p of partants) {
+    const gp = genyParts.get(normName(p.nom))
+    if (!gp) continue
+    try {
+      const fiche = await ficheCheval(gp.genyChevalId, genyCourseId)
+      fiches.set(p.numPmu, fiche)
+      if (!terrainAuto && fiche.courseDuJour?.terrain) {
+        terrainAuto = terrainBucket(fiche.courseDuJour.terrain, null)
+      }
+    } catch { /* fiche manquante : non bloquant */ }
+  }
+  const bucketCible = terrain || terrainAuto || null
+
+  // --- 3. Fiches personnes (dédupliquées sur la course) -------------------------
+  const persons = new Map()
+  async function personne(kind, nom) {
+    const k = `${kind}:${normName(nom)}`
+    if (!persons.has(k)) persons.set(k, await statsPersonne(kind, nom))
+    return persons.get(k)
+  }
+
+  // --- 4. Notes étalons (algo inédits uniquement, cache définitif) --------------
+  let sireRatings = {}
+  let sireError = null
+  if (type.algo === 'inedits' && ia) {
+    const noms = []
+    for (const p of partants) {
+      const f = fiches.get(p.numPmu)
+      noms.push(f?.cheval?.pere || p.nomPere, f?.cheval?.pereMere || p.nomPereMere)
+    }
+    try {
+      sireRatings = await batchSireRatings(noms)
+    } catch (e) {
+      sireError = String(e.message || e)
+    }
+  }
+
+  // --- 5. Critères par partant ----------------------------------------------------
+  const nomsDuJour = partants.map((p) => p.nom)
+  const lignes = []
+  for (const p of partants) {
+    const fiche = fiches.get(p.numPmu)
+    const gPerfs = fiche?.performances || []
+    const entr = await personne('entraineur', p.entraineur)
+    const jock = await personne('jockey', p.driver)
+
+    const criteres = {
+      entraineur: formePersonne(entr, 90, `Entraîneur ${p.entraineur || '?'}`),
+      jockey: formePersonne(jock, 30, `Jockey ${p.driver || '?'}`),
+    }
+    let flags = []
+    if (p.indicateurInedit) flags.push('Inédit')
+
+    if (type.algo === 'inedits') {
+      const pere = fiche?.cheval?.pere || p.nomPere
+      const pereMere = fiche?.cheval?.pereMere || p.nomPereMere
+      criteres.origines = scoreOrigines(pere, pereMere, sireRatings, bucketCible)
+      if (!p.indicateurInedit) {
+        // Course d'inédits mais ce cheval a déjà couru : sa musique compte.
+        criteres.musique = musiqueScore(p.musique)
+      }
+    } else {
+      criteres.dernieresPerfs = dernieresPerfs(gPerfs)
+      criteres.terrain = aptitudeTerrain(gPerfs, bucketCible)
+      criteres.hippodrome = reussiteHippodrome(gPerfs, hippoLib)
+      criteres.musique = musiqueScore(p.musique)
+      const myCourses = (perfsPmu?.participants || []).find(
+        (x) => normName(x.nomCheval || x.nom) === normName(p.nom)
+      )?.coursesCourues
+      criteres.lignes = lignesReference(myCourses, p.nom, nomsDuJour)
+      if (type.algo === 'handicap') {
+        criteres.valeur = valeurHandicap(p.handicapValeur, gPerfs)
+        const ph = premierHandicap(gPerfs)
+        if (ph.flag) flags.push(ph.detail || '1er handicap')
+      }
+    }
+
+    lignes.push({
+      numPmu: p.numPmu,
+      nom: p.nom,
+      jockey: p.driver || null,
+      entraineur: p.entraineur || null,
+      proprietaire: p.proprietaire || null,
+      poids: p.handicapPoids != null ? p.handicapPoids / 10 : p.poidsConditionMonte != null ? p.poidsConditionMonte / 10 : null,
+      musique: p.musique || '',
+      pere: fiche?.cheval?.pere || p.nomPere || null,
+      mere: fiche?.cheval?.mere || p.nomMere || null,
+      pereMere: fiche?.cheval?.pereMere || p.nomPereMere || null,
+      handicapValeur: p.handicapValeur ?? null,
+      flags,
+      genyTrouve: !!fiche,
+      criteres: Object.fromEntries(
+        Object.entries(criteres).map(([id, c]) => [id, { label: LABELS[id] || id, ...c }])
+      ),
+      ...scoreGlobal(criteres, POIDS[type.algo]),
+    })
+  }
+  lignes.sort((a, b) => (b.score ?? -1) - (a.score ?? -1))
+
+  const analyse = {
+    date: dateISO, reunion: Number(R), course: Number(C),
+    hippodrome: hippoLib,
+    libelle: course.libelle,
+    distance: course.distance,
+    heureDepart: course.heureDepart,
+    discipline: course.discipline,
+    algo: type.algo,
+    badge: type.badge,
+    terrain: bucketCible,
+    terrainSource: terrain ? 'manuel' : terrainAuto ? 'geny' : null,
+    genyOk: genyParts.size > 0,
+    sireError,
+    poids: POIDS[type.algo],
+    partants: lignes,
+    ia: null,
+    iaError: null,
+    analyseLe: new Date().toISOString(),
+  }
+
+  // --- 6. Presse + synthèse par Claude (un appel pour toute la course) ------------
+  if (ia) {
+    try {
+      const res = await runClaude(promptCourse(analyse), { webSearch: true })
+      const parsed = extractJson(res)
+      analyse.ia = {
+        avis: parsed.avis || null,
+        partants: Object.fromEntries((parsed.partants || []).map((x) => [x.num, x])),
+      }
+    } catch (e) {
+      analyse.iaError = String(e.message || e)
+    }
+  }
+
+  diskSet('analyses', keyOf(dateISO, R, C), analyse)
+  return analyse
+}
+
+function promptCourse(a) {
+  const dateFr = a.date.split('-').reverse().join('/')
+  const liste = a.partants
+    .map((p) => {
+      const crits = Object.values(p.criteres)
+        .map((c) => `${c.label}: ${c.score ?? 'n/c'}${c.detail ? ` (${c.detail})` : ''}`)
+        .join(' | ')
+      return `N°${p.numPmu} ${p.nom} (${p.jockey || '?'} / ${p.entraineur || '?'})${p.flags.length ? ' [' + p.flags.join(', ') + ']' : ''} — score calculé ${p.score ?? 'n/c'}/100 — ${crits}`
+    })
+    .join('\n')
+
+  return `Tu es journaliste hippique spécialiste du plat français. Course : "${a.libelle}" (${a.badge}), ${a.distance}m, ${a.hippodrome}, le ${dateFr}. Terrain : ${a.terrain || 'non encore publié'}.
+
+Des scores DÉTERMINISTES ont déjà été calculés à partir des données PMU et Geny (ne les recalcule pas, ne les contredis pas sans raison sourcée) :
+${liste}
+
+Ton travail, en deux temps :
+1. PRESSE : fais 2 à 4 recherches web ciblées maximum sur cette course (ex: "${a.libelle} ${a.hippodrome} partants pronostic", déclarations des entraîneurs cités, "Paris-Turf" / "Equidia" / "Jour de Galop" + nom du cheval pour les favoris). Récupère : déclarations entraîneurs/jockeys, intentions de course, absences/incidents récents. Si tu ne trouves rien sur un cheval, écris null — n'invente JAMAIS une déclaration.
+2. SYNTHÈSE : pour chaque partant, 1 à 3 phrases en français croisant ses scores calculés et la presse trouvée.
+
+Réponds UNIQUEMENT avec ce JSON :
+{"avis": "3-5 phrases : lecture globale de la course, chevaux en vue, piège éventuel",
+ "partants": [{"num": <numPmu>, "presse": "déclaration/info sourcée ou null", "synthese": "1-3 phrases"}]}`
+}

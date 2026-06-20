@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { load as cheerioLoad } from 'cheerio'
 import { balancedJson, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace, parseAadConfig, extractAutoPostForm, parseFgClassement } from './parsers.mjs'
 import { parseTrackingPdf } from './tracking.mjs'
+import { platiaRouter } from './platia/router.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -1092,6 +1093,228 @@ app.get('/api/fg/engagements', async (req, res) => {
     unavailable(res, 'france-galop.com', e)
   }
 })
+
+// --- France Galop : courses & chevaux engagés (programme à venir + groupes) ----
+// La liste « toutes les courses » de FG couvre la semaine à venir AVANT que le PMU
+// ne publie ses partants, et chaque fiche course embarque le tableau des chevaux
+// engagés. Sert au repli « jours suivants » du programme Plat IA et à l'onglet
+// « Engagements » des courses de groupe (Arc de Triomphe, etc.). Réutilise
+// fgGetPage (cookie de session) + fgText/fgDeent déjà définis plus haut.
+const FG_COURSE_PATH = /^\/fr\/course\/detail\/\d{4}\/[A-Za-z]\/[A-Za-z0-9+/=]+$/
+const FG_REUNION_PATH = /^\/fr\/courses\/reunion\/\d{8}\/[A-Za-z0-9+/=]+$/
+
+const fgFrToIso = (fr) => { const m = String(fr).match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : null }
+const fgHrefOf = (h) => (String(h || '').match(/href="([^"]+)"/) || [])[1] || null
+const fgTds = (tr) => [...tr.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => m[1])
+// Toutes les lignes <tr> porteuses de <td> du document (thead en <th> exclu).
+const fgAllRows = (html) => html.split('</tr>').filter((tr) => /<td/i.test(tr)).map(fgTds)
+// Lignes du 1er <tbody> à partir de `from` (tableaux positionnels sans data-label).
+function fgTbodyRows(html, from = 0) {
+  const tb = html.indexOf('<tbody', from)
+  if (tb < 0) return []
+  const end = html.indexOf('</tbody>', tb)
+  return html.slice(tb, end < 0 ? html.length : end).split('</tr>').filter((tr) => /<td/i.test(tr)).map(fgTds)
+}
+// Lignes d'un tableau à cellules taguées data-label → [{ Label: htmlCellule }].
+function fgLabelRows(html, from = 0) {
+  const tb = html.indexOf('<tbody', from)
+  if (tb < 0) return []
+  const end = html.indexOf('</tbody>', tb)
+  const rows = []
+  for (const tr of html.slice(tb, end < 0 ? html.length : end).split('</tr>')) {
+    if (!/data-label/.test(tr)) continue
+    const cell = {}
+    for (const m of tr.matchAll(/data-label="([^"]+)"[^>]*>([\s\S]*?)<\/td>/g)) cell[m[1]] = m[2]
+    rows.push(cell)
+  }
+  return rows
+}
+
+// Réunions galop d'un jour depuis « toutes-les-courses » (couvre J..J+7).
+// Colonnes : Date | Hippodrome(lien réunion) | Horaire | Courses("Plat : 8") | …
+function parseFgJourReunions(html, isoWanted) {
+  const out = []
+  for (const tds of fgAllRows(html)) {
+    if (tds.length < 4) continue
+    const path = fgHrefOf(tds[1])
+    if (!path || !FG_REUNION_PATH.test(path)) continue
+    if (fgFrToIso(fgText(tds[0])) !== isoWanted) continue
+    // Colonnes : Date | Hippodrome | Horaire | Courses | À noter | Terrain | Premium
+    const cours = fgText(tds[3]) // "Plat : 8" (ou "Obstacle : 6")
+    const mPlat = cours.match(/Plat\s*:\s*(\d+)/i)
+    out.push({
+      hippodrome: fgText(tds[1]), path,
+      coursesPlat: mPlat ? Number(mPlat[1]) : 0,
+      coursesLabel: cours, terrain: tds[5] ? fgText(tds[5]) : '',
+    })
+  }
+  return out
+}
+
+// Courses d'une réunion. Colonnes : Horaire | # | Course(lien) | Spécialité |
+// Distance | Catégorie | Info("08 Parts - Maiden") | …
+function parseFgReunionCourses(html) {
+  const out = []
+  for (const tds of fgAllRows(html)) {
+    if (tds.length < 7) continue
+    const path = fgHrefOf(tds[2])
+    if (!path || !FG_COURSE_PATH.test(path)) continue
+    const spec = fgText(tds[3])  // "P (3 ans)" = plat
+    const info = fgText(tds[6])  // "08 Parts - Classe 2"
+    const mPart = info.match(/(\d+)\s*Parts/i)
+    out.push({
+      horaire: fgText(tds[0]), num: Number(fgText(tds[1])) || null,
+      libelle: fgText(tds[2]), path,
+      specialite: spec, plat: /^P\b/i.test(spec),
+      distance: Number(fgText(tds[4]).replace(/[.\s]/g, '')) || null,
+      categorie: fgText(tds[5]),
+      nbEngages: mPart ? Number(mPart[1]) : null,
+      classe: info.replace(/^\d+\s*Parts\s*-?\s*/i, '').trim() || null,
+    })
+  }
+  return out
+}
+
+// Chevaux engagés d'une course (tableau à en-têtes fixes ; mappé par libellé de
+// colonne pour résister à un changement d'ordre).
+function parseFgEngages(html) {
+  const ti = html.search(/<table[\s>]/i)
+  if (ti < 0) return { libelle: null, engages: [] }
+  const thEnd = html.indexOf('</thead>', ti)
+  const heads = [...html.slice(ti, thEnd < 0 ? ti + 4000 : thEnd).matchAll(/<th[^>]*>([\s\S]*?)<\/th>/gi)].map((m) => fgText(m[1]))
+  const col = (re) => heads.findIndex((h) => re.test(h))
+  const c = {
+    num: col(/N°|^#$/), chev: col(/Cheval/i), pm: col(/Père/i), corde: col(/Corde/i),
+    coul: col(/Couleurs/i), prop: col(/Propriétaire/i), ent: col(/Entra[iî]neur/i),
+    jock: col(/Jockey/i), poids: col(/Poids/i), gains: col(/Gains/i),
+    perf: col(/Performances/i), val: col(/Valeur/i), equip: col(/[ÉE]quipement/i),
+  }
+  const engages = []
+  for (const tds of fgTbodyRows(html, ti)) {
+    if (!tds.length) continue
+    const get = (i) => (i >= 0 && i < tds.length ? tds[i] : '')
+    const chevHtml = get(c.chev)
+    const chevTxt = fgText(chevHtml)
+    if (!chevTxt) continue
+    const meta = chevTxt.match(/^(.*?)\s+([MFH]\.[A-Z.]*\s*\d+\s*a\.)\s*$/) // "… H.PS. 3 a."
+    const chevUrl = fgHrefOf(chevHtml)
+    const pm = fgText(get(c.pm)).match(/Par\s*:?\s*(.+?)\s+et\s+(.+?)\s*(?:\(([^)]+)\))?\s*$/i)
+    engages.push({
+      num: Number(fgText(get(c.num))) || null,
+      nom: meta ? meta[1].trim() : chevTxt,
+      sexeAgeRace: meta ? meta[2].replace(/\s+/g, ' ').trim() : null,
+      chevalUrl: chevUrl ? (chevUrl.startsWith('http') ? chevUrl : FG_BASE + chevUrl) : null,
+      pere: pm ? pm[1].trim() : null, mere: pm ? pm[2].trim() : null, pereMere: pm && pm[3] ? pm[3].trim() : null,
+      corde: Number((fgText(get(c.corde)).match(/(\d+)/) || [])[1]) || null,
+      casaque: (get(c.coul).match(/src="([^"]+)"/) || [])[1] || null,
+      proprietaire: fgText(get(c.prop)) || null, entraineur: fgText(get(c.ent)) || null,
+      jockey: fgText(get(c.jock)) || null,
+      poids: fgText(get(c.poids)) || null, gains: fgText(get(c.gains)) || null,
+      perfs: fgText(get(c.perf)) || null, valeur: fgText(get(c.val)) || null,
+      equipement: fgText(get(c.equip)) || null,
+    })
+  }
+  const h1 = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1]
+  return { libelle: h1 ? fgText(h1) : null, engages }
+}
+
+// Courses « Pattern & Listed » (G1/G2/G3 + Listed), galop. Cellules data-label.
+function parseFgPatternListed(html) {
+  const i = html.indexOf('racing_global_pattern_listed')
+  const out = []
+  for (const cell of fgLabelRows(html, i < 0 ? 0 : i)) {
+    if (fgText(cell.Discipline).toLowerCase() !== 'plat') continue
+    const coursePath = fgHrefOf(cell.Prix)
+    const reunionPath = fgHrefOf(cell.DateReunion)
+    out.push({
+      date: fgFrToIso(fgText(cell.DateReunion)),
+      hippodrome: fgText(cell.Hippodrome),
+      prix: fgText(cell.Prix),
+      coursePath: coursePath && FG_COURSE_PATH.test(coursePath) ? coursePath : null,
+      reunionPath: reunionPath && FG_REUNION_PATH.test(reunionPath) ? reunionPath : null,
+      surface: fgText(cell.Surface) || null,
+      categorie: fgText(cell.Category) || null, // "Groupe 1", "Listed", …
+      distance: Number(fgText(cell.Distance).replace(/[^\d]/g, '')) || null,
+      sexe: fgText(cell.Sexe || cell.Sex) || null,
+      age: fgText(cell.Age) || null,
+      allocation: fgText(cell['Race Value']) || null,
+      cloture: fgText(cell.Closing) || null,
+    })
+  }
+  return out
+}
+
+// Repli AUTH commun aux routes FG (cookie expiré → message explicite).
+function fgFail(res, e) {
+  if (e.code === 'AUTH') return res.json({ available: false, source: 'france-galop.com', reason: 'cookie France Galop expiré — recopie FG_COOKIE' })
+  unavailable(res, 'france-galop.com', e)
+}
+
+// /api/fg/jour/:date (ISO) — réunions de plat à venir (repli quand PMU n'a pas encore les partants).
+app.get('/api/fg/jour/:date', async (req, res) => {
+  const iso = req.params.date
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return res.status(400).json({ error: 'date AAAA-MM-JJ' })
+  if (!FG_CONFIGURED) return unavailable(res, 'france-galop.com', new Error('France Galop non configuré (FG_COOKIE)'))
+  const key = `fg-jour:${iso}`
+  const hit = cacheGet(key); if (hit) return res.json(hit)
+  try {
+    const html = await fgGetPage('/fr/courses/toutes-les-courses')
+    const reunions = parseFgJourReunions(html, iso).filter((r) => r.coursesPlat > 0)
+    const out = { available: true, source: 'france-galop.com', fetchedAt: new Date().toISOString(), date: iso, reunions }
+    cacheSet(key, out, 60 * 60e3)
+    res.json(out)
+  } catch (e) { fgFail(res, e) }
+})
+
+// /api/fg/reunion?path=/fr/courses/reunion/… — courses d'une réunion.
+app.get('/api/fg/reunion', async (req, res) => {
+  const path = String(req.query.path || '')
+  if (!FG_REUNION_PATH.test(path)) return res.status(400).json({ error: 'chemin réunion invalide' })
+  if (!FG_CONFIGURED) return unavailable(res, 'france-galop.com', new Error('France Galop non configuré (FG_COOKIE)'))
+  const key = `fg-reu:${path}`
+  const hit = cacheGet(key); if (hit) return res.json(hit)
+  try {
+    const html = await fgGetPage(path)
+    const titre = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1]
+    const out = {
+      available: true, source: 'france-galop.com', fetchedAt: new Date().toISOString(),
+      titre: titre ? fgText(titre) : null, courses: parseFgReunionCourses(html),
+    }
+    cacheSet(key, out, 30 * 60e3)
+    res.json(out)
+  } catch (e) { fgFail(res, e) }
+})
+
+// /api/fg/course?path=/fr/course/detail/… — chevaux engagés d'une course.
+app.get('/api/fg/course', async (req, res) => {
+  const path = String(req.query.path || '')
+  if (!FG_COURSE_PATH.test(path)) return res.status(400).json({ error: 'chemin course invalide' })
+  if (!FG_CONFIGURED) return unavailable(res, 'france-galop.com', new Error('France Galop non configuré (FG_COOKIE)'))
+  const key = `fg-crs:${path}`
+  const hit = cacheGet(key); if (hit) return res.json(hit)
+  try {
+    const html = await fgGetPage(path)
+    const out = { available: true, source: 'france-galop.com', fetchedAt: new Date().toISOString(), ...parseFgEngages(html) }
+    cacheSet(key, out, 10 * 60e3)
+    res.json(out)
+  } catch (e) { fgFail(res, e) }
+})
+
+// /api/fg/groupes — courses de groupe & listed de plat (Pattern & Listed).
+app.get('/api/fg/groupes', async (req, res) => {
+  if (!FG_CONFIGURED) return unavailable(res, 'france-galop.com', new Error('France Galop non configuré (FG_COOKIE)'))
+  const key = 'fg-groupes:plat'
+  const hit = cacheGet(key); if (hit) return res.json(hit)
+  try {
+    const html = await fgGetPage('/fr/courses/pattern-listed')
+    const out = { available: true, source: 'france-galop.com', fetchedAt: new Date().toISOString(), courses: parseFgPatternListed(html) }
+    cacheSet(key, out, 6 * 3600e3)
+    res.json(out)
+  } catch (e) { fgFail(res, e) }
+})
+
+// --- Plat IA : 3 algos déterministes plat + synthèse Claude (local) + backtest -
+app.use('/api/platia', platiaRouter)
 
 app.get('/api/health', (req, res) => res.json({ ok: true, prod: PROD, at: new Date().toISOString() }))
 

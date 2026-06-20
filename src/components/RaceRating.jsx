@@ -5,10 +5,12 @@ import { Section, Stars } from './ui.jsx'
 
 const QUALITES = ['Spectaculaire', 'Ordinaire', 'Décevante']
 
-export default function RaceRating({ pmuDate, R, C, hippodrome, libelle }) {
+export default function RaceRating({ pmuDate, R, C, hippodrome, libelle, partants }) {
   const [r, setR] = useState(() => getRating(pmuDate, R, C) || {})
   const save = (patch) => {
-    const next = { ...r, ...patch, hippodrome, libelle }
+    // On mémorise les partants avec la note : c'est ce qui permet de retrouver,
+    // depuis la fiche d'un cheval, les notes des courses où il a couru.
+    const next = { ...r, ...patch, hippodrome, libelle, partants: partants?.length ? partants : r.partants }
     setR(next)
     setRating(pmuDate, R, C, next)
   }

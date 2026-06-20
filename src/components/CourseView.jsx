@@ -363,8 +363,8 @@ export default function CourseView({ course }) {
 
       <HippodromeStats hippodrome={course.hippodrome} distance={course.distance} />
 
-      {status === 'terminee' && (
-        <RaceRating pmuDate={pmuDate} R={R} C={C} hippodrome={course.hippodrome} libelle={course.libelle} />
+      {status === 'terminee' && parts && (
+        <RaceRating pmuDate={pmuDate} R={R} C={C} hippodrome={course.hippodrome} libelle={course.libelle} partants={parts.map((p) => p.nom)} />
       )}
       </div>
 

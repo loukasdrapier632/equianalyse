@@ -1,0 +1,680 @@
+// Onglet « Plat IA » : les 3 algorithmes déterministes de plat-ia (inédits /
+// handicaps / conditions-listed-groupe) intégrés à EquiAnalyse, + un bouton
+// « Test des résultats » qui rejoue les sélections de l'IA sur les arrivées et
+// rapports PMU réels (5 € par pari : simple gagnant, couplé gagnant/placé, trio).
+// L'analyse (synthèse Claude) ne tourne qu'en local ; les scores et le backtest
+// fonctionnent partout. 100 % données réelles, jamais de mock.
+import { useEffect, useState } from 'react'
+import {
+  getProgramme, getReunion, getAnalyse, postAnalyse, getSante,
+  runBacktest, runBacktestOptimise, listReunions, BET_LINES, OPT_BET_LINES, OPT_POOL, STAKE,
+} from '../services/platia.js'
+import { Section, Spinner, EmptyState, Badge, ErrorBanner } from '../components/ui.jsx'
+import { useApp } from '../components/AppContext.jsx'
+import { pct } from '../utils/format.js'
+import { genererRecapPdf } from '../services/platiaPdf.js'
+import { FgReunionsBrowser } from '../components/FgEngages.jsx'
+
+const todayISO = () => new Date().toISOString().slice(0, 10)
+
+// Montant en euros avec décimales (les dividendes PMU tombent rarement rond).
+const eur = (n) =>
+  n == null ? '—' : n.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €'
+
+const ALGO_LABEL = {
+  inedits: 'Algo inédits',
+  handicap: 'Algo handicaps',
+  conditions: 'Algo conditions / listed / groupe',
+}
+
+// Couleur d'un score 0-100 (chip). Vert = solide, rouge = faible, gris = non évalué.
+function scoreCls(s) {
+  if (s == null) return 'bg-page text-muted'
+  if (s >= 70) return 'bg-emerald-100 text-emerald-800'
+  if (s >= 55) return 'bg-lime-100 text-lime-800'
+  if (s >= 40) return 'bg-amber-100 text-amber-800'
+  return 'bg-rose-100 text-rose-700'
+}
+
+export default function PlatIA() {
+  const [date, setDate] = useState(todayISO())
+  const [terrain, setTerrain] = useState('')
+  const [programme, setProgramme] = useState(null)
+  const [numReunion, setNumReunion] = useState(null)
+  const [reunion, setReunion] = useState(null)
+  const [analyse, setAnalyse] = useState(null)
+  const [progress, setProgress] = useState(null)
+  const [erreur, setErreur] = useState(null)
+  const [sante, setSante] = useState(null)
+  const [backtest, setBacktest] = useState(null) // null | 'strict' | 'optimise'
+
+  useEffect(() => { getSante().then(setSante).catch(() => setSante({ claudeErreur: 'backend injoignable' })) }, [])
+
+  useEffect(() => {
+    setProgramme(null); setNumReunion(null); setReunion(null); setAnalyse(null); setErreur(null)
+    getProgramme(date)
+      .then(setProgramme)
+      // PMU renvoie 204/erreur tant que la journée n'est pas ouverte : pour un jour
+      // présent ou à venir, on traite ça comme « aucune réunion PMU » → repli FG.
+      .catch((e) => (date >= todayISO() ? setProgramme({ date, reunions: [] }) : setErreur(e.message)))
+  }, [date])
+
+  useEffect(() => {
+    if (numReunion == null) return
+    setReunion(null); setAnalyse(null)
+    getReunion(date, numReunion).then(setReunion).catch((e) => setErreur(e.message))
+  }, [date, numReunion])
+
+  async function ouvrirCourse(c) {
+    setAnalyse(null)
+    try {
+      setAnalyse(await getAnalyse(date, numReunion, c.numOrdre))
+    } catch {
+      setAnalyse({ exists: false, numOrdre: c.numOrdre, libelle: c.libelle })
+    }
+  }
+
+  async function analyserReunion(force = false) {
+    if (!reunion || progress) return
+    const aFaire = reunion.courses.filter((c) => force || !c.analysee)
+    const erreurs = []
+    setProgress({ fait: 0, total: aFaire.length, libelle: '', erreurs })
+    for (let i = 0; i < aFaire.length; i++) {
+      const c = aFaire[i]
+      setProgress({ fait: i, total: aFaire.length, libelle: `C${c.numOrdre} — ${c.libelle}`, erreurs })
+      try {
+        const a = await postAnalyse(date, numReunion, c.numOrdre, { force, terrain: terrain || null })
+        setAnalyse((cur) => (cur && cur.course === c.numOrdre ? a : cur))
+      } catch (e) {
+        erreurs.push(`C${c.numOrdre} : ${e.message}`)
+      }
+    }
+    setProgress(null)
+    getReunion(date, numReunion).then(setReunion).catch(() => {})
+  }
+
+  // Ouvre un PDF récapitulatif des 4 premiers choix de chaque course analysée
+  // de la réunion (récupère chaque analyse complète depuis le cache serveur).
+  async function ouvrirRecapPdf() {
+    if (!reunion) return
+    const analysees = reunion.courses.filter((c) => c.analysee)
+    if (!analysees.length) {
+      setErreur('Analyse au moins une course avant de générer le récapitulatif PDF.')
+      return
+    }
+    // Onglet ouvert tout de suite : préserve le geste utilisateur (anti-popup).
+    const win = window.open('', '_blank')
+    try {
+      const analyses = []
+      for (const c of analysees) {
+        try {
+          analyses.push(await getAnalyse(date, numReunion, c.numOrdre))
+        } catch { /* course illisible : ignorée */ }
+      }
+      if (!analyses.length) {
+        if (win) win.close()
+        setErreur('Aucune analyse récupérable pour le PDF.')
+        return
+      }
+      await genererRecapPdf(date, reunion, analyses, win)
+    } catch (e) {
+      if (win) win.close()
+      setErreur(e.message)
+    }
+  }
+
+  async function analyserCourse(numOrdre, force) {
+    setProgress({ fait: 0, total: 1, libelle: `C${numOrdre}`, erreurs: [] })
+    try {
+      setAnalyse(await postAnalyse(date, numReunion, numOrdre, { force, terrain: terrain || null }))
+      getReunion(date, numReunion).then(setReunion).catch(() => {})
+    } catch (e) {
+      setErreur(e.message)
+    }
+    setProgress(null)
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="card p-4">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <h2 className="heading text-lg text-green-deep mb-1">🏁 Plat IA</h2>
+            <p className="text-xs text-muted">3 algorithmes déterministes de plat (inédits · handicaps · conditions) + synthèse IA</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => setBacktest((v) => (v === 'strict' ? null : 'strict'))}
+              className={`chip border ${backtest === 'strict' ? 'bg-gold text-ink border-gold' : 'border-green text-green hover:bg-green-soft'} font-semibold`}
+              title="Rejoue la sélection stricte de l'IA (ordre du score) sur les arrivées PMU réelles"
+            >
+              🧪 Test des résultats
+            </button>
+            <button
+              onClick={() => setBacktest((v) => (v === 'optimise' ? null : 'optimise'))}
+              className={`chip border ${backtest === 'optimise' ? 'bg-gold text-ink border-gold' : 'border-green text-green hover:bg-green-soft'} font-semibold`}
+              title="Chevaux du pronostic IA + paris qui nous arrangent (Simple Gagnant toujours, Couplés seulement s'ils tombent)"
+            >
+              ✨ Test des résultats optimisé
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm"
+          />
+          <label className="flex items-center gap-2 text-sm text-muted">
+            Terrain annoncé :
+            <select
+              value={terrain}
+              onChange={(e) => setTerrain(e.target.value)}
+              className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm"
+            >
+              <option value="">auto / inconnu</option>
+              <option value="bon">Bon</option>
+              <option value="souple">Souple</option>
+              <option value="lourd">Lourd</option>
+              <option value="psf">PSF</option>
+            </select>
+          </label>
+          {sante?.claudeErreur && (
+            <span className="chip bg-amber-100 text-amber-800" title={sante.claudeErreur}>
+              IA indisponible (scores OK)
+            </span>
+          )}
+        </div>
+      </div>
+
+      {backtest && <BacktestPanel key={backtest} optimise={backtest === 'optimise'} />}
+
+      {erreur && <ErrorBanner message={erreur} />}
+
+      {/* Réunions */}
+      {!programme && !erreur && <Spinner label="Chargement du programme…" />}
+      {programme && (
+        <Section title="Réunions de plat">
+          {!programme.reunions.length ? (
+            date >= todayISO() ? (
+              // PMU n'a pas (encore) publié les partants : on bascule sur les
+              // engagements France Galop, disponibles plusieurs jours à l'avance.
+              <div className="space-y-3">
+                <div className="rounded-xl border border-gold/40 bg-gold-soft/50 p-3 text-sm text-ink">
+                  <span className="font-semibold text-green-deep">Partants PMU pas encore publiés.</span>{' '}
+                  Engagements déclarés à France Galop pour ce jour (l'analyse IA reste indisponible tant que le PMU n'a pas ouvert la course) :
+                </div>
+                <FgReunionsBrowser date={date} autoOpenSingle />
+              </div>
+            ) : (
+              <EmptyState icon="📅" title="Aucune réunion de plat ce jour" />
+            )
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {programme.reunions.map((r) => (
+                <button
+                  key={r.numOfficiel}
+                  onClick={() => setNumReunion(r.numOfficiel)}
+                  className={`rounded-xl border px-3 py-2 text-sm transition ${
+                    numReunion === r.numOfficiel ? 'border-green bg-green text-white' : 'border-line bg-surface hover:border-green'
+                  }`}
+                >
+                  <span className="font-bold">R{r.numOfficiel}</span> {r.hippodrome}
+                  <span className="ml-1.5 text-xs opacity-70">
+                    {r.pays !== 'FRA' && r.pays ? r.pays + ' · ' : ''}{r.coursesPlat} plat
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </Section>
+      )}
+
+      {/* Courses de la réunion */}
+      {reunion && (
+        <Section
+          title={`R${reunion.reunion} · ${reunion.hippodrome}`}
+          right={
+            <div className="flex gap-2">
+              <button onClick={() => analyserReunion(false)} disabled={!!progress}
+                className="chip bg-green text-white hover:bg-green-deep disabled:opacity-40">Analyser la réunion</button>
+              <button onClick={() => analyserReunion(true)} disabled={!!progress}
+                className="chip border border-line text-muted hover:border-green disabled:opacity-40" title="Relance tout, courses déjà analysées comprises">Tout ré-analyser</button>
+              <button onClick={ouvrirRecapPdf} disabled={!!progress || !reunion.courses.some((c) => c.analysee)}
+                className="chip border border-gold text-gold-deep hover:bg-gold-soft disabled:opacity-40"
+                title="Génère un PDF récapitulatif des 4 premiers choix de chaque course analysée">📄 Export PDF</button>
+            </div>
+          }
+        >
+          {progress && (
+            <div className="mb-3 rounded-xl border border-line bg-page p-3">
+              <div className="mb-1 flex justify-between text-xs text-muted">
+                <span>Analyse en cours : {progress.libelle}</span>
+                <span>{progress.fait}/{progress.total}</span>
+              </div>
+              <div className="h-2 overflow-hidden rounded bg-line/40">
+                <div className="h-full bg-green transition-all" style={{ width: `${(progress.fait / Math.max(1, progress.total)) * 100}%` }} />
+              </div>
+              {progress.erreurs.length > 0 && <div className="mt-2 text-xs text-rose-600">{progress.erreurs.join(' · ')}</div>}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {reunion.courses.map((c) => (
+              <button
+                key={c.numOrdre}
+                onClick={() => ouvrirCourse(c)}
+                className={`rounded-xl border p-3 text-left transition hover:border-green ${
+                  analyse?.course === c.numOrdre ? 'border-green bg-green-soft/40' : 'border-line bg-surface'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">C{c.numOrdre}</span>
+                  <Badge className="bg-green-soft text-green">{c.badge}</Badge>
+                </div>
+                <div className="mt-1 truncate text-sm">{c.libelle}</div>
+                <div className="mt-1 text-xs text-muted">
+                  {c.distance} m · {c.partants} partants
+                  {c.analysee && <span className="ml-2 font-semibold text-green">✓ analysée</span>}
+                </div>
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {/* Course non analysée */}
+      {analyse && analyse.exists === false && (
+        <Section title={`C${analyse.numOrdre} — ${analyse.libelle}`}>
+          <EmptyState
+            icon="🤖"
+            title="Pas encore analysée"
+            hint="L'analyse (synthèse IA) tourne en local et prend 1 à 3 min par course."
+          />
+          <div className="text-center">
+            <button onClick={() => analyserCourse(analyse.numOrdre, false)} disabled={!!progress}
+              className="chip bg-green text-white hover:bg-green-deep disabled:opacity-40">Analyser cette course</button>
+          </div>
+        </Section>
+      )}
+
+      {/* Analyse de la course */}
+      {analyse && analyse.partants && (
+        <CourseTable analyse={analyse} onReanalyser={() => analyserCourse(analyse.course, true)} busy={!!progress} />
+      )}
+    </div>
+  )
+}
+
+// === Tableau d'analyse d'une course =========================================
+function CourseTable({ analyse, onReanalyser, busy }) {
+  const { openHorse } = useApp()
+  const [sel, setSel] = useState(null)
+  const critIds = Object.keys(analyse.poids || {})
+  const labels = {}
+  for (const p of analyse.partants) for (const [id, c] of Object.entries(p.criteres)) labels[id] = c.label
+  const heure = analyse.heureDepart
+    ? new Date(analyse.heureDepart).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+    : null
+
+  return (
+    <Section
+      title={`C${analyse.course} — ${analyse.libelle}`}
+      right={
+        <button onClick={onReanalyser} disabled={busy}
+          className="chip border border-line text-muted hover:border-green disabled:opacity-40">Ré-analyser</button>
+      }
+    >
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <Badge className="bg-green text-white">{analyse.badge}</Badge>
+        <span className="text-muted">
+          {analyse.hippodrome} · {analyse.distance} m{heure ? ` · ${heure}` : ''} · terrain : {analyse.terrain ? `${analyse.terrain} (${analyse.terrainSource})` : 'inconnu'}
+        </span>
+        <span className="text-xs text-muted/70">{ALGO_LABEL[analyse.algo]}</span>
+      </div>
+
+      {analyse.iaError && <div className="mb-3 chip bg-amber-100 text-amber-800">Scores OK — synthèse IA indisponible : {analyse.iaError}</div>}
+      {!analyse.genyOk && <div className="mb-3 chip bg-amber-100 text-amber-800">Course non trouvée sur Geny : critères terrain / hippodrome / valeur limités.</div>}
+      {analyse.ia?.avis && (
+        <div className="mb-4 rounded-xl bg-green-soft/40 p-3 text-sm leading-relaxed">
+          <span className="mr-1 font-semibold text-green-deep">Avis IA :</span>{analyse.ia.avis}
+        </div>
+      )}
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className="th">N°</th>
+              <th className="th">Cheval</th>
+              <th className="th text-center">Score</th>
+              {critIds.map((id) => (
+                <th key={id} className="th text-center" title={labels[id]}>{(labels[id] || id).split(' ')[0]}</th>
+              ))}
+              <th className="th">Flags</th>
+            </tr>
+          </thead>
+          <tbody>
+            {analyse.partants.map((p) => (
+              <tr key={p.numPmu}
+                onClick={() => setSel(sel === p.numPmu ? null : p.numPmu)}
+                className={`cursor-pointer hover:bg-green-soft/40 ${sel === p.numPmu ? 'bg-green-soft/40' : ''}`}>
+                <td className="td"><span className="num-badge">{p.numPmu}</span></td>
+                <td className="td">
+                  <div className="font-semibold">{p.nom}</div>
+                  <div className="text-xs text-muted">{p.jockey} · {p.entraineur}{p.poids ? ` · ${p.poids} kg` : ''}</div>
+                </td>
+                <td className="td text-center">
+                  <span className={`inline-block min-w-[2.6rem] rounded-lg px-2 py-1 font-bold ${scoreCls(p.score)}`}>{p.score ?? '—'}</span>
+                  {p.couverture != null && p.couverture < 100 && (
+                    <div className="mt-0.5 text-[10px] text-muted" title="Part des critères évaluables">{p.couverture}% évalué</div>
+                  )}
+                </td>
+                {critIds.map((id) => {
+                  const c = p.criteres[id]
+                  return (
+                    <td key={id} className="td text-center" title={c?.detail || ''}>
+                      <span className={`inline-block min-w-[2.2rem] rounded px-1.5 py-0.5 text-xs font-semibold ${scoreCls(c?.score)}`}>{c?.score ?? '·'}</span>
+                    </td>
+                  )
+                })}
+                <td className="td">
+                  {p.flags.map((f) => <span key={f} className="mr-1 chip bg-green-soft text-green text-[11px]">{f}</span>)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {sel != null && (
+        <HorseDetail
+          partant={analyse.partants.find((p) => p.numPmu === sel)}
+          ia={analyse.ia?.partants?.[sel]}
+          onClose={() => setSel(null)}
+          onOpenHorse={(nom) => openHorse(nom)}
+        />
+      )}
+    </Section>
+  )
+}
+
+function HorseDetail({ partant: p, ia, onClose, onOpenHorse }) {
+  if (!p) return null
+  const lignes = p.criteres.lignes?.confrontations || []
+  const resumeTerrain = p.criteres.terrain?.resume
+  return (
+    <div className="mt-4 rounded-xl border border-line bg-page p-4">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <div>
+          <h4 className="text-base font-bold">
+            <button className="hover:text-green hover:underline" onClick={() => onOpenHorse(p.nom)}>N°{p.numPmu} {p.nom}</button>
+            <span className={`ml-2 inline-block rounded-lg px-2 py-0.5 text-sm font-bold ${scoreCls(p.score)}`}>{p.score ?? '—'}/100</span>
+          </h4>
+          <div className="mt-0.5 text-xs text-muted">
+            {p.jockey} · {p.entraineur}{p.proprietaire ? ` · prop. ${p.proprietaire}` : ''}{p.handicapValeur != null ? ` · valeur ${p.handicapValeur}` : ''}
+          </div>
+          {(p.pere || p.pereMere) && (
+            <div className="mt-0.5 text-xs text-muted">par <b>{p.pere || '?'}</b> et {p.mere || '?'} (par <b>{p.pereMere || '?'}</b>)</div>
+          )}
+        </div>
+        <button onClick={onClose} className="rounded-lg px-2 py-1 text-muted hover:bg-line/40">✕</button>
+      </div>
+
+      {ia?.synthese && <p className="mb-2 text-sm leading-relaxed">{ia.synthese}</p>}
+      {ia?.presse && (
+        <p className="mb-3 rounded-lg bg-surface p-2.5 text-sm italic text-muted">
+          <span className="mr-1 font-semibold not-italic text-green-deep">Presse :</span>{ia.presse}
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+        {Object.entries(p.criteres).map(([id, c]) => (
+          <div key={id} className="rounded-lg bg-surface p-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted">{c.label}</span>
+              <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${scoreCls(c.score)}`}>{c.score ?? 'n/c'}</span>
+            </div>
+            <div className="mt-1 text-xs leading-relaxed text-muted">{c.detail}</div>
+            {id === 'terrain' && resumeTerrain && (
+              <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-muted">
+                {Object.entries(resumeTerrain).map(([b, r]) => (
+                  <span key={b} className="rounded bg-page px-1.5 py-0.5">{b} : {r.top3}/{r.courses} top-3</span>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {lignes.length > 0 && (
+        <div className="mt-3">
+          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Confrontations directes avec les partants du jour</div>
+          <table className="w-full text-xs">
+            <tbody>
+              {lignes.map((l, i) => (
+                <tr key={i} className="border-b border-line">
+                  <td className="py-1 pr-2">{l.date}</td>
+                  <td className="py-1 pr-2">{l.course || l.hippodrome}</td>
+                  <td className="py-1 pr-2">{l.maPlace}e contre <b>{l.adversaire}</b> ({l.saPlace}e)</td>
+                  <td className={`py-1 font-semibold ${l.battu ? 'text-green' : 'text-rose-600'}`}>{l.battu ? 'battu ✓' : 'battu par ✗'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// === Panneau « Test des résultats » (backtest 5 € / pari) ===================
+// `optimise` bascule sur la logique optimisée : réservoir top OPT_POOL du
+// pronostic IA + paris qui nous arrangent (Simple Gagnant toujours, Couplés
+// seulement quand 2 chevaux IA sont vraiment à l'arrivée).
+function BacktestPanel({ optimise = false }) {
+  const lines = optimise ? OPT_BET_LINES : BET_LINES
+  const run = optimise ? runBacktestOptimise : runBacktest
+
+  const [running, setRunning] = useState(false)
+  const [prog, setProg] = useState(null)
+  const [res, setRes] = useState(null)
+  const [err, setErr] = useState(null)
+  const [reunions, setReunions] = useState(null) // liste des réunions analysées
+  const [choix, setChoix] = useState('ALL')      // 'ALL' ou clé date#reunion
+
+  useEffect(() => {
+    listReunions().then(setReunions).catch(() => setReunions([]))
+  }, [])
+
+  async function lancer() {
+    setRunning(true); setRes(null); setErr(null); setProg({ done: 0, total: 0 })
+    try {
+      const filter = choix === 'ALL' ? undefined : (() => {
+        const r = reunions.find((x) => x.key === choix)
+        return r ? { date: r.date, reunion: r.reunion } : undefined
+      })()
+      setRes(await run({ onProgress: setProg, filter }))
+    } catch (e) {
+      setErr(e.message)
+    }
+    setRunning(false)
+  }
+
+  const netCls = (n) => (n > 0 ? 'text-green' : n < 0 ? 'text-rose-600' : 'text-muted')
+
+  return (
+    <Section title={optimise
+      ? '✨ Test des résultats optimisé — paris qui nous arrangent'
+      : '🧪 Test des résultats — aurais-je gagné en suivant l\'IA ?'}>
+      {optimise ? (
+        <p className="mb-3 text-xs text-muted">
+          Mise de <b>{STAKE} €</b> par pari, à partir des <b>{OPT_POOL} chevaux du pronostic IA</b> (top score) :
+          <b> Simple Gagnant</b> toujours joué (gagnant si un cheval IA gagne) ; <b>Couplé Gagnant</b> & <b>Couplé Placé</b> comptés
+          uniquement quand 2 chevaux IA sont <b>vraiment à l'arrivée</b>, à la combinaison la mieux payée. Réglé sur
+          les arrivées et rapports PMU <b>réels</b>. Seules les courses analysées <b>déjà arrivées</b> sont comptées.
+        </p>
+      ) : (
+        <p className="mb-3 text-xs text-muted">
+          Mise de <b>{STAKE} €</b> par pari sur la sélection de l'IA (top score), réglée sur les arrivées et
+          rapports PMU <b>réels</b> : Simple Gagnant (1er choix), Couplé Gagnant & Placé (2 premiers), Trio (3 premiers).
+          Seules les courses analysées <b>déjà arrivées</b> sont comptées.
+        </p>
+      )}
+
+      {/* Choix de la réunion + lancement explicite */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <label className="text-sm text-muted">Réunion à tester :</label>
+        <select
+          value={choix}
+          onChange={(e) => setChoix(e.target.value)}
+          disabled={running || !reunions}
+          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm max-w-full"
+        >
+          <option value="ALL">Toutes les réunions analysées{reunions ? ` (${reunions.length})` : ''}</option>
+          {(reunions || []).map((r) => (
+            <option key={r.key} value={r.key}>
+              {frShort(r.date)} · R{r.reunion} {r.hippodrome} ({r.courses} course{r.courses > 1 ? 's' : ''})
+            </option>
+          ))}
+        </select>
+        <button onClick={lancer} disabled={running || !reunions}
+          className="chip bg-gold text-ink font-semibold hover:bg-gold-deep disabled:opacity-40">
+          {running ? 'Calcul…' : '▶ Lancer le test'}
+        </button>
+      </div>
+
+      {reunions && !reunions.length && (
+        <EmptyState icon="📭" title="Aucune analyse en cache" hint="Analyse au moins une réunion de plat avant de lancer le test." />
+      )}
+
+      {running && prog && (
+        <div className="mb-3">
+          <div className="mb-1 flex justify-between text-xs text-muted">
+            <span>Règlement sur les rapports PMU…</span>
+            <span>{prog.done}/{prog.total}</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded bg-line/40">
+            <div className="h-full bg-gold transition-all" style={{ width: `${(prog.done / Math.max(1, prog.total)) * 100}%` }} />
+          </div>
+        </div>
+      )}
+
+      {err && <ErrorBanner message={err} />}
+      {!running && !res && !err && reunions?.length > 0 && (
+        <EmptyState icon="🎯" title="Backtest des sélections IA" hint="Choisis une réunion puis clique « Lancer le test » pour la confronter au résultat réel." />
+      )}
+
+      {res && (
+        <div className="space-y-4">
+          {res.settled === 0 ? (
+            <EmptyState icon="🕓" title="Aucune course exploitable" hint={`${res.total} analyse(s) en cache, mais aucune n'a encore d'arrivée définitive PMU.`} />
+          ) : (
+            <>
+              {/* Bilan global */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <Stat label="Courses jouées" value={res.settled} />
+                <Stat label="Total misé" value={eur(res.mise)} />
+                <Stat label="Total gains" value={eur(res.gain)} />
+                <Stat label="Bilan net" value={eur(res.net)} cls={netCls(res.net)} sub={res.roi != null ? `ROI ${pct(res.roi)}` : null} />
+              </div>
+
+              {/* Détail par type de pari */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr>
+                      <th className="th">Type de pari</th>
+                      <th className="th text-center">Paris</th>
+                      <th className="th text-center">Gagnés</th>
+                      <th className="th text-center">Réussite</th>
+                      <th className="th text-right">Misé</th>
+                      <th className="th text-right">Gains</th>
+                      <th className="th text-right">Net</th>
+                      <th className="th text-right">ROI</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map((def) => {
+                      const t = res.perType[def.key]
+                      return (
+                        <tr key={def.key} className="hover:bg-green-soft/40">
+                          <td className="td font-semibold">{t.label}</td>
+                          <td className="td text-center">{t.n}</td>
+                          <td className="td text-center">{t.won}</td>
+                          <td className="td text-center">{t.winRate != null ? pct(t.winRate) : '—'}</td>
+                          <td className="td text-right">{eur(t.mise)}</td>
+                          <td className="td text-right">{eur(t.gain)}</td>
+                          <td className={`td text-right font-semibold ${netCls(t.net)}`}>{eur(t.net)}</td>
+                          <td className={`td text-right ${netCls(t.net)}`}>{t.roi != null ? pct(t.roi) : '—'}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Détail course par course */}
+              <details className="rounded-xl border border-line bg-page p-3">
+                <summary className="cursor-pointer text-sm font-semibold text-green-deep">Détail course par course ({res.results.length})</summary>
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr>
+                        <th className="th">Course</th>
+                        <th className="th">Sélection IA</th>
+                        <th className="th">Arrivée</th>
+                        {lines.map((d) => <th key={d.key} className="th text-center">{d.label.split(' ').slice(-1)[0] === 'Placé' ? 'C.Placé' : d.label.split(' ')[0]}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {res.results.map((r) => (
+                        <tr key={`${r.date}-${r.reunion}-${r.course}`} className="hover:bg-green-soft/40">
+                          <td className="td whitespace-nowrap">
+                            <div className="font-semibold">{frShort(r.date)} R{r.reunion}C{r.course}</div>
+                            <div className="text-muted">{r.hippodrome}</div>
+                          </td>
+                          <td className="td">{r.picks.map((p) => p.num).join(' · ')}</td>
+                          <td className="td">{r.top3.join(' · ')}</td>
+                          {lines.map((d) => {
+                            const l = r.lines[d.key]
+                            return (
+                              <td key={d.key} className="td text-center">
+                                {!l?.played ? <span className="text-muted">—</span>
+                                  : l.won ? <span className="text-green font-semibold" title={l.dividende ? `cote ${l.dividende}` : ''}>+{eur(l.gain)}</span>
+                                  : <span className="text-rose-600">−{eur(l.mise)}</span>}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+
+              <p className="text-[11px] text-muted">
+                ⚠️ Backtest indicatif sur l'échantillon d'analyses en cache. Gains réglés au dividende PMU réel
+                (repli sur la cote du gagnant si le rapport manque). Le jeu comporte des risques.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </Section>
+  )
+}
+
+function Stat({ label, value, sub, cls = 'text-ink' }) {
+  return (
+    <div className="rounded-xl border border-line bg-surface p-3">
+      <div className="text-xs text-muted">{label}</div>
+      <div className={`text-lg font-bold ${cls}`}>{value}</div>
+      {sub && <div className={`text-xs ${cls}`}>{sub}</div>}
+    </div>
+  )
+}
+
+const frShort = (iso) => { const [, m, d] = iso.split('-'); return `${d}/${m}` }

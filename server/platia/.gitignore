@@ -1,0 +1,5 @@
+# Caches de scraping volatils : régénérés à la demande par fetchext (Geny ban
+# vite, gros volume). On ne versionne QUE les analyses et les notes d'étalons.
+data/geny/
+data/pmu/
+data/http/

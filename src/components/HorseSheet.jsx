@@ -5,6 +5,7 @@ import { getParticipants, getPerformances, extractIdentity, extractHorseHistory,
 import { deepHistory, historyConfigured } from '../services/history.js'
 import { getHorse, upsertHorse, getDescendants } from '../services/horsesDB.js'
 import { isFollowed, toggleFollow, onWatchlistChange, getNotes, addNote, editNote, deleteNote } from '../services/watchlist.js'
+import { ratingsForHorse, onRatingsChange } from '../services/ratings.js'
 import { turfoStats, bzhCourse, trackingData } from '../services/external.js'
 import { fgHorseEngagements } from '../services/engagements.js'
 import { horseStats, radarProfile, preferredConditions, conditionVerdicts, classMove, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, aggregateStyle } from '../services/stats.js'
@@ -267,6 +268,9 @@ export default function HorseSheet({ nom, perfCtx }) {
           {/* Stats entraîneur / jockey via TurfOStats — seulement si turf.bzh n'a rien fourni */}
           {!bzh?.horse?.trainerStats && id?.entraineur && id.entraineur !== '—' && <PersonStats kind="entraineur" name={id.entraineur} />}
           {!bzh?.horse?.jockeyStats && id?.jockey && id.jockey !== '—' && <PersonStats kind="jockey" name={id.jockey} />}
+
+          {/* Mes notes de course (notations) où ce cheval était engagé */}
+          <CourseNotesSection nom={nom} knownCourseIds={(mem?.coursesConnues || []).map((c) => c.id)} />
 
           {/* Notes personnelles */}
           <NotesSection nom={nom} />
@@ -718,6 +722,55 @@ function PersonStats({ kind, name }) {
     </Section>
   )
 }
+
+// Notes de course (notations « Ma note de course ») où ce cheval figurait parmi
+// les partants. Lecture seule ici : la saisie/édition se fait sur la fiche course.
+function CourseNotesSection({ nom, knownCourseIds }) {
+  const { openCourse } = useApp()
+  const [, force] = useState(0)
+  useEffect(() => onRatingsChange(() => force((x) => x + 1)), [])
+  const notes = useMemo(
+    () => ratingsForHorse(nom, knownCourseIds).sort((a, b) => (b.pmuDate || '').localeCompare(a.pmuDate || '')),
+    [nom, knownCourseIds]
+  )
+  if (!notes.length) return null
+
+  const fmtDate = (d) => (d && d.length === 8 ? `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}` : d || '')
+  // Heure dérivée de la date (début de journée) : la note ne concerne que des
+  // courses déjà courues, donc ce timestamp passé fait reconnaître la course comme
+  // « terminée » par CourseView (qui charge alors l'arrivée).
+  const heureFrom = (d) => (d && d.length === 8 ? new Date(+d.slice(4), +d.slice(2, 4) - 1, +d.slice(0, 2), 0, 1).getTime() : undefined)
+  return (
+    <Section
+      title="📝 Mes notes de course"
+      right={<Badge className="bg-green-soft text-green">{notes.length}</Badge>}
+    >
+      <ul className="space-y-2">
+        {notes.map((r) => (
+          <li key={raceKeyOf(r)} className="rounded-lg bg-page px-3 py-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <button
+                className="text-sm font-semibold text-green-deep hover:text-green hover:underline text-left"
+                onClick={() => openCourse({ pmuDate: r.pmuDate, R: r.R, C: r.C, hippodrome: r.hippodrome, libelle: r.libelle, heure: heureFrom(r.pmuDate) })}
+                title="Ouvrir la course"
+              >
+                {fmtDate(r.pmuDate)} · R{r.R}C{r.C} · {r.hippodrome || '—'}
+              </button>
+              <span className="flex items-center gap-2">
+                {r.stars ? <span className="text-gold text-sm" title={`${r.stars}/5`}>{'★'.repeat(r.stars)}</span> : null}
+                {r.qualite && <span className="chip bg-green-soft text-green text-[11px]">{r.qualite}</span>}
+              </span>
+            </div>
+            {r.libelle && <div className="text-xs text-muted truncate">{r.libelle}</div>}
+            {r.comment && r.comment.trim() && <div className="text-sm mt-1 whitespace-pre-wrap">{r.comment}</div>}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+const raceKeyOf = (r) => `${r.pmuDate}-R${r.R}C${r.C}`
 
 function NotesSection({ nom }) {
   const [text, setText] = useState('')

@@ -82,7 +82,7 @@ export function deleteBet(id) {
   persist()
 }
 
-function findRapport(rapportsData, type, nums) {
+export function findRapport(rapportsData, type, nums) {
   const wanted = betDef(type)?.family
   if (!wanted) return null
   const all = Array.isArray(rapportsData) ? rapportsData : []

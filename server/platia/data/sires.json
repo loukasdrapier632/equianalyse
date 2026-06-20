@@ -1,0 +1,380 @@
+{
+ "SIYOUNI": {
+  "nom": "SIYOUNI",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1400-1800m",
+  "precocite": 4,
+  "confiance": 5,
+  "resume": "Chef de file français, produits brillants sur bon terrain autour du mile, très précoces et de haute classe (Paddington, Tahiyra, Mqse de Sévigné, Ervedya).",
+  "evalueLe": "2026-06-19"
+ },
+ "DUBAWI": {
+  "nom": "DUBAWI",
+  "terrain": {
+   "bon": 5,
+   "souple": 4,
+   "lourd": 3,
+   "psf": 3
+  },
+  "distance": "1600-2200m",
+  "precocite": 3,
+  "confiance": 5,
+  "resume": "Étalon de référence mondiale, produits polymorphes du mile au 2200m, adaptables à la plupart des terrains (Night of Thunder, Makfi, Al Kazeem, Rebel's Romance, 200+ Group winners).",
+  "evalueLe": "2026-06-19"
+ },
+ "MEHMAS": {
+  "nom": "MEHMAS",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1000-1400m",
+  "precocite": 5,
+  "confiance": 4,
+  "resume": "Leader des pères de 2 ans en France et Europe, sprinters très précoces sur bon terrain, 40%+ de gagnants par partants, 10 chevaux de Groupe 1 en 4 générations.",
+  "evalueLe": "2026-06-19"
+ },
+ "SHALAA": {
+  "nom": "SHALAA",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 2
+  },
+  "distance": "1000-1400m",
+  "precocite": 5,
+  "confiance": 3,
+  "resume": "Fils d'Invincible Spirit, sprinters très précoces sur bon terrain, profil bien établi en Australie (Shaquero, Seven Veils) mais moins documenté en France continentale.",
+  "evalueLe": "2026-06-19"
+ },
+ "ST MARK S BASILICA": {
+  "nom": "ST MARK S BASILICA",
+  "terrain": {
+   "bon": 4,
+   "souple": 4,
+   "lourd": 3,
+   "psf": 2
+  },
+  "distance": "1400-2000m",
+  "precocite": 4,
+  "confiance": 3,
+  "resume": "Fils de Siyouni Coolmore, première génération très prometteuse (19 gagnants à 2 ans, moyenne €172k aux ventes foals), probablement 1400-2000m sur terrain varié, encore peu de recul.",
+  "evalueLe": "2026-06-19"
+ },
+ "SAXON WARRIOR": {
+  "nom": "SAXON WARRIOR",
+  "terrain": {
+   "bon": 4,
+   "souple": 4,
+   "lourd": 3,
+   "psf": 2
+  },
+  "distance": "1400-2000m",
+  "precocite": 4,
+  "confiance": 3,
+  "resume": "Deep Impact x Coolmore, produits encourageants sur gazon européen (Victoria Road Gr.1 Juvenile Turf, Lumiere Rock Gr.2), terrain souple toléré grâce au sang japonais.",
+  "evalueLe": "2026-06-19"
+ },
+ "INVINCIBLE SPIRIT": {
+  "nom": "INVINCIBLE SPIRIT",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1200-1600m",
+  "precocite": 4,
+  "confiance": 5,
+  "resume": "Étalon vétéran très documenté, produits rapides et précoces sprint-mile sur bon terrain, générateur d'étalons (Kingman, Shalaa, Lawman, Moonlight Cloud).",
+  "evalueLe": "2026-06-19"
+ },
+ "GALIWAY": {
+  "nom": "GALIWAY",
+  "terrain": {
+   "bon": 3,
+   "souple": 5,
+   "lourd": 4,
+   "psf": 2
+  },
+  "distance": "1800-2400m",
+  "precocite": 2,
+  "confiance": 4,
+  "resume": "Fils de Galileo basé en France, produits de moyenne à longue distance excellant sur terrain souple à lourd, tardifs mais solides (Sealiway, Sunway, Vauban sur obstacles).",
+  "evalueLe": "2026-06-19"
+ },
+ "KINGMAN": {
+  "nom": "KINGMAN",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1400-1800m",
+  "precocite": 3,
+  "confiance": 5,
+  "resume": "Fils d'Invincible Spirit, produits brillants sur bon terrain autour du mile (Palace Pier, Persian King, Domestic Spending), génération d'étalons Gr.1 en cours de confirmation.",
+  "evalueLe": "2026-06-19"
+ },
+ "OASIS DREAM": {
+  "nom": "OASIS DREAM",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1000-1400m",
+  "precocite": 4,
+  "confiance": 4,
+  "resume": "Sprinter de référence Green Desert, produits rapides et précoces sur bon terrain, leader pères de 2 ans Europe 2013, 120+ stakes winners (Muhaarar, Aqlaam, Arcano).",
+  "evalueLe": "2026-06-19"
+ },
+ "ROCK OF GIBRALTAR": {
+  "nom": "ROCK OF GIBRALTAR",
+  "terrain": {
+   "bon": 4,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1400-2000m",
+  "precocite": 3,
+  "confiance": 3,
+  "resume": "Miler Danehill 7 Gr.1 consécutifs, produits orientés 1400-2000m sur terrain varié, niveau de production honnête mais sans dominance majeure en France ; étalon vieillissant moins en vue.",
+  "evalueLe": "2026-06-19"
+ },
+ "CITY LIGHT": {
+  "nom": "CITY LIGHT",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1200-1600m",
+  "precocite": 5,
+  "confiance": 4,
+  "resume": "Premier fils de Siyouni en France (Étreham), spécialiste sprint-mille très précoce, 44% gagnants/partants en 2025 et leader pères de 2 ans France 2023.",
+  "evalueLe": "2026-06-19"
+ },
+ "YAFTA": {
+  "nom": "YAFTA",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1000-1400m",
+  "precocite": 4,
+  "confiance": 2,
+  "resume": "Fils de Dark Angel stationné en France (Haras de la Haie Neuve), pur sprinter de vitesse, premières générations en cours mais orientation vitesse sur terrain rapide très marquée.",
+  "evalueLe": "2026-06-19"
+ },
+ "ORPEN": {
+  "nom": "ORPEN",
+  "terrain": {
+   "bon": 4,
+   "souple": 4,
+   "lourd": 3,
+   "psf": 3
+  },
+  "distance": "1000-1600m",
+  "precocite": 4,
+  "confiance": 4,
+  "resume": "Fils de Lure (décédé), producteur fiable de sprinters-milers précoces (Arcano G2 Champagne Stakes, Elusive Kate), assez polyvalent sur les différents terrains.",
+  "evalueLe": "2026-06-19"
+ },
+ "ACCLAMATION": {
+  "nom": "ACCLAMATION",
+  "terrain": {
+   "bon": 5,
+   "souple": 4,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1000-1400m",
+  "precocite": 5,
+  "confiance": 5,
+  "resume": "Grand étalon sprint anglais, père de Dark Angel entre autres, productions très précoces et dominantes en vitesse pure sur terrain rapide, clairement inadaptées au lourd.",
+  "evalueLe": "2026-06-19"
+ },
+ "LUCKY VEGA": {
+  "nom": "LUCKY VEGA",
+  "terrain": {
+   "bon": 4,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1200-1800m",
+  "precocite": 4,
+  "confiance": 2,
+  "resume": "Fils de Lope de Vega stationné à l'Irish National Stud, premières générations précoces en hémisphère sud (2024) mais données européennes encore trop limitées pour conclure.",
+  "evalueLe": "2026-06-19"
+ },
+ "SEA THE MOON": {
+  "nom": "SEA THE MOON",
+  "terrain": {
+   "bon": 4,
+   "souple": 4,
+   "lourd": 3,
+   "psf": 3
+  },
+  "distance": "2000-2800m",
+  "precocite": 2,
+  "confiance": 4,
+  "resume": "Fils de Sea The Stars stationné en Allemagne, produit des chevaux de classe sur distance et tous types de terrain, maturité tardive typique de la lignée Sea The Stars.",
+  "evalueLe": "2026-06-19"
+ },
+ "NO NAY NEVER": {
+  "nom": "NO NAY NEVER",
+  "terrain": {
+   "bon": 5,
+   "souple": 4,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1000-1600m",
+  "precocite": 5,
+  "confiance": 5,
+  "resume": "Fils de Scat Daddy (Coolmore), l'un des meilleurs sires de 2 ans mondiaux avec Blackbeard, Tenebrism et Victoria Road, productions ultra-précoces et dominantes en sprint-mile sur terrain rapide.",
+  "evalueLe": "2026-06-19"
+ },
+ "TWILIGHT SON": {
+  "nom": "TWILIGHT SON",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 1,
+   "psf": 2
+  },
+  "distance": "1000-1400m",
+  "precocite": 4,
+  "confiance": 3,
+  "resume": "Fils de Kyllachy stationné en France, sprinter pur à l'image de son père, produits efficaces en vitesse sur terrain rapide et nettement en difficulté sur lourd ou PSF.",
+  "evalueLe": "2026-06-19"
+ },
+ "SEAHENGE": {
+  "nom": "SEAHENGE",
+  "terrain": {
+   "bon": 3,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1200-1800m",
+  "precocite": 3,
+  "confiance": 1,
+  "resume": "Fils de Scat Daddy stationné en France (G2 Champagne Stakes à 2 ans), production en compétition quasiment nulle (0 gagnant sur 10 partants), évaluation fiable impossible.",
+  "evalueLe": "2026-06-19"
+ },
+ "PEDRO THE GREAT": {
+  "nom": "PEDRO THE GREAT",
+  "terrain": {
+   "bon": 4,
+   "souple": 4,
+   "lourd": 3,
+   "psf": 3
+  },
+  "distance": "1000-1600m",
+  "precocite": 5,
+  "confiance": 3,
+  "resume": "Fils de Henrythenavigator, G1 Phoenix Stakes à 2 ans, décédé après avoir stationné au Haras de la Haie Neuve, produits précoces et polyvalents sur terrain variés.",
+  "evalueLe": "2026-06-19"
+ },
+ "WOODED": {
+  "nom": "WOODED",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1000-1400m",
+  "precocite": 4,
+  "confiance": 2,
+  "resume": "Fils de Wootton Bassett, vainqueur du Prix de l'Abbaye G1, stationné au Haras de Bouquetot, profil sprint très marqué mais premières générations trop peu nombreuses pour conclure.",
+  "evalueLe": "2026-06-19"
+ },
+ "BAAEED": {
+  "nom": "BAAEED",
+  "terrain": {
+   "bon": 3,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1600-2400m",
+  "precocite": 2,
+  "confiance": 1,
+  "resume": "Fils de Sea The Stars (phénomène en course, unbeaten G1 record), premières générations à peine en compétition en 2025 — trop tôt pour établir un profil de production fiable.",
+  "evalueLe": "2026-06-19"
+ },
+ "GHAIYYATH": {
+  "nom": "GHAIYYATH",
+  "terrain": {
+   "bon": 4,
+   "souple": 4,
+   "lourd": 3,
+   "psf": 3
+  },
+  "distance": "1800-2400m",
+  "precocite": 3,
+  "confiance": 3,
+  "resume": "Fils de Dubawi (Cheval d'Europe 2020), premiers produits encourageants en Europe (Opera Ballo G1 Jebel Hatta, Mandanaba 3e Poule d'Essai des Pouliches), profil middle-distance polyvalent.",
+  "evalueLe": "2026-06-19"
+ },
+ "CHAMPS ELYSEES": {
+  "nom": "CHAMPS ELYSEES",
+  "terrain": {
+   "bon": 3,
+   "souple": 5,
+   "lourd": 4,
+   "psf": 3
+  },
+  "distance": "1600-2800m",
+  "precocite": 2,
+  "confiance": 4,
+  "resume": "Fils de Danehill Dancer (décédé 2018), 35 stakes winners dont Billesdon Brook G1 (1000 Gns), Way to Paris G1 (Grand Prix de Saint-Cloud) et Trip to Paris G1 (Ascot Gold Cup), productions remarquables sur terrain souple à lourd.",
+  "evalueLe": "2026-06-19"
+ },
+ "MUHAARAR": {
+  "nom": "MUHAARAR",
+  "terrain": {
+   "bon": 5,
+   "souple": 4,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1000-1400m",
+  "precocite": 5,
+  "confiance": 4,
+  "resume": "Fils d'Oasis Dream (multi-G1 sprint), produits précoces et rapides sur terrain rapide (Khaadem, Ghaailah), production solide en sprint-mile, nettement moins efficaces sur lourd.",
+  "evalueLe": "2026-06-19"
+ },
+ "LORD OF ENGLAND": {
+  "nom": "LORD OF ENGLAND",
+  "terrain": {
+   "bon": 3,
+   "souple": 4,
+   "lourd": 4,
+   "psf": 2
+  },
+  "distance": "1800-2400m",
+  "precocite": 2,
+  "confiance": 3,
+  "resume": "Étalon allemand décédé (by Dashing Blade, 12 group winners dont Isfahan et Palmas, Derby et Oaks allemands), production orientée terrains souples à lourds, profil classique tardif.",
+  "evalueLe": "2026-06-19"
+ }
+}

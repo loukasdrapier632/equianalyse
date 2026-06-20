@@ -3,12 +3,13 @@
 // (toutes les courses à plat, triées par heure de départ).
 import { useEffect, useMemo, useState } from 'react'
 import { getProgramme, peekProgramme, flattenProgramme, disciplineLabel } from '../services/pmu.js'
-import { toPmuDate, fromPmuDate, hhmm, raceStatus, frDate } from '../utils/dates.js'
+import { toPmuDate, fromPmuDate, pmuToIso, hhmm, raceStatus, frDate } from '../utils/dates.js'
 import { metres } from '../utils/format.js'
 import { useApp } from '../components/AppContext.jsx'
 import { Spinner, ErrorBanner, StatusChip, EmptyState } from '../components/ui.jsx'
 import { getRating } from '../services/ratings.js'
 import { CourseCordesInner } from '../components/CordesPanel.jsx'
+import { FgReunionsBrowser } from '../components/FgEngages.jsx'
 import FranceMap from '../components/FranceMap.jsx'
 
 export default function Today() {
@@ -37,6 +38,11 @@ export default function Today() {
   }, [pmuDate])
 
   const { reunions, courses } = useMemo(() => (prog ? flattenProgramme(prog) : { reunions: [], courses: [] }), [prog])
+  // Repli France Galop : pour aujourd'hui ou un jour à venir, si le PMU n'a pas
+  // (encore) publié son programme — erreur 502 / corps vide, ou réunions vides —
+  // on affiche les engagements déclarés à France Galop, dispos plusieurs jours
+  // avant le PMU. (Comme l'onglet Plat IA.) Pas de repli sur le passé.
+  const showFgFallback = dayOffset >= 0 && !reunions.length && (!!error || !!prog)
   // Comme sur PMU : courses en cours puis à venir EN HAUT, terminées en bas
   // (assombries dans CourseRow). Tri secondaire = heure de départ croissante.
   const coursesByTime = useMemo(() => {
@@ -61,9 +67,20 @@ export default function Today() {
 
       <DayNav offset={dayOffset} setOffset={setDayOffset} />
 
-      {error && <ErrorBanner message={error} />}
-      {!prog && !error && <Spinner label="Chargement du programme PMU…" />}
-      {prog && !reunions.length && (
+      {error && !showFgFallback && <ErrorBanner message={error} />}
+      {!prog && !error && !showFgFallback && <Spinner label="Chargement du programme PMU…" />}
+
+      {showFgFallback && (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-gold/40 bg-gold-soft/50 p-3 text-sm text-ink">
+            <span className="font-semibold text-green-deep">Partants PMU pas encore publiés.</span>{' '}
+            Voici les engagements déclarés à France Galop (plat) pour ce jour — France Galop publie plusieurs jours avant le PMU.
+          </div>
+          <FgReunionsBrowser date={pmuToIso(pmuDate)} autoOpenSingle />
+        </div>
+      )}
+
+      {prog && !reunions.length && !showFgFallback && (
         <EmptyState icon="🏇" title="Aucune réunion ce jour" hint="Le programme PMU n'est pas (encore) publié pour cette date." />
       )}
 

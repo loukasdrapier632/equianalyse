@@ -16,10 +16,9 @@ const TABS = [
   ['quinte', 'Quinté+', '➕'],
   ['baisses', 'Baisses', '📉'],
   ['racheter', 'À racheter', '⭐'],
-  ['tendances', 'Tendances', '🔥'],
   ['agenda', 'Agenda', '🗓️'],
-  ['analyseia', 'Analyse IA', '🤖'],
-  ['fiabilite', 'Fiabilité', '🎯'],
+  ['platia', 'Plat IA', '🏁'],
+  ['engagements', 'Engagements', '📋'],
   ['media', 'Média', '📰'],
   ['papier', 'Papier', '📝'],
   ['journal', 'Journal', '📓'],
@@ -27,7 +26,7 @@ const TABS = [
   ['data', 'Data', '📊'],
 ]
 // Onglets directement accessibles dans la barre du bas (le reste va sous « Plus »).
-const BOTTOM = ['aujourdhui', 'recherche', 'quinte', 'tendances']
+const BOTTOM = ['aujourdhui', 'recherche', 'quinte', 'platia']
 
 export default function Nav() {
   const { tab, setTab, watchlistOpen, setWatchlistOpen, alertsOpen, setAlertsOpen } = useApp()
