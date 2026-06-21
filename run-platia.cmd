@@ -11,6 +11,9 @@ REM   run-platia.cmd --force              re-analyse meme si deja en cache
 REM Tous les arguments sont transmis tels quels a cron.mjs.
 cd /d "C:\Users\louka\EquiAnalyse-v2"
 
+echo ==================================================================
+echo  %DATE% %TIME% : run-platia %*
+echo ==================================================================
 echo === Analyse Plat IA (peut prendre plusieurs minutes par course) ===
 "D:\node.exe" server\platia\cron.mjs %*
 if errorlevel 1 (
