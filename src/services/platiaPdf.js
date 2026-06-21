@@ -1,4 +1,4 @@
-// Génération d'un PDF récapitulatif « Plat IA » : les 4 premiers choix (classés
+// Génération d'un PDF récapitulatif « Analyse IA » : les 4 premiers choix (classés
 // par score déterministe, enrichis presse/IA) de chaque course analysée d'une
 // réunion. Repris du backend autonome plat-ia, habillé au thème EquiAnalyse.
 // jsPDF (~280 kB) est chargé à la demande au clic, pas à l'ouverture de l'onglet.
@@ -23,7 +23,7 @@ export async function construireRecapDoc(date, reunion, analyses) {
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(16)
   doc.setTextColor(...GREEN)
-  doc.text('EquiAnalyse · Plat IA — Récapitulatif des choix IA', 14, 16)
+  doc.text('EquiAnalyse · Analyse IA — Récapitulatif des choix IA', 14, 16)
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(11)

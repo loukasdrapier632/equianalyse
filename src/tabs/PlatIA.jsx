@@ -1,5 +1,6 @@
-// Onglet « Plat IA » : les 3 algorithmes déterministes de plat-ia (inédits /
-// handicaps / conditions-listed-groupe) intégrés à EquiAnalyse, + un bouton
+// Onglet « Analyse IA » : les algorithmes déterministes par discipline —
+// plat (inédits / handicaps / conditions-listed-groupe), trot (attelé / monté)
+// et obstacle (haies / steeple / cross) — intégrés à EquiAnalyse, + un bouton
 // « Test des résultats » qui rejoue les sélections de l'IA sur les arrivées et
 // rapports PMU réels (5 € par pari : simple gagnant, couplé gagnant/placé, trio).
 // L'analyse (synthèse Claude) ne tourne qu'en local ; les scores et le backtest
@@ -25,6 +26,20 @@ const ALGO_LABEL = {
   inedits: 'Algo inédits',
   handicap: 'Algo handicaps',
   conditions: 'Algo conditions / listed / groupe',
+  trot: 'Algo trot (attelé / monté)',
+  obstacle: 'Algo obstacle (haies / steeple / cross)',
+}
+
+// Icône + libellé de chaque famille de courses (discipline regroupée).
+const FAMILY_ICON = { plat: '🏇', trot: '🛺', obstacle: '🚧' }
+const FAMILY_LABEL = { plat: 'Plat', trot: 'Trot', obstacle: 'Obstacle' }
+const FAMILIES = ['plat', 'trot', 'obstacle']
+
+// Résumé compact des familles d'une réunion : « 🏇3 · 🛺4 · 🚧1 ».
+function familleResume(familles = {}) {
+  return FAMILIES.filter((f) => familles[f] > 0)
+    .map((f) => `${FAMILY_ICON[f]}${familles[f]}`)
+    .join(' · ')
 }
 
 // Couleur d'un score 0-100 (chip). Vert = solide, rouge = faible, gris = non évalué.
@@ -39,6 +54,7 @@ function scoreCls(s) {
 export default function PlatIA() {
   const [date, setDate] = useState(todayISO())
   const [terrain, setTerrain] = useState('')
+  const [filtreFamille, setFiltreFamille] = useState('all') // all | plat | trot | obstacle
   const [programme, setProgramme] = useState(null)
   const [numReunion, setNumReunion] = useState(null)
   const [reunion, setReunion] = useState(null)
@@ -139,8 +155,8 @@ export default function PlatIA() {
       <div className="card p-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <h2 className="heading text-lg text-green-deep mb-1">🏁 Plat IA</h2>
-            <p className="text-xs text-muted">3 algorithmes déterministes de plat (inédits · handicaps · conditions) + synthèse IA</p>
+            <h2 className="heading text-lg text-green-deep mb-1">🤖 Analyse IA</h2>
+            <p className="text-xs text-muted">Algorithmes déterministes par discipline — 🏇 plat · 🛺 trot · 🚧 obstacle — + synthèse IA</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -196,7 +212,7 @@ export default function PlatIA() {
       {/* Réunions */}
       {!programme && !erreur && <Spinner label="Chargement du programme…" />}
       {programme && (
-        <Section title="Réunions de plat">
+        <Section title="Réunions du jour">
           {!programme.reunions.length ? (
             date >= todayISO() ? (
               // PMU n'a pas (encore) publié les partants : on bascule sur les
@@ -209,7 +225,7 @@ export default function PlatIA() {
                 <FgReunionsBrowser date={date} autoOpenSingle />
               </div>
             ) : (
-              <EmptyState icon="📅" title="Aucune réunion de plat ce jour" />
+              <EmptyState icon="📅" title="Aucune réunion ce jour" />
             )
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -223,7 +239,7 @@ export default function PlatIA() {
                 >
                   <span className="font-bold">R{r.numOfficiel}</span> {r.hippodrome}
                   <span className="ml-1.5 text-xs opacity-70">
-                    {r.pays !== 'FRA' && r.pays ? r.pays + ' · ' : ''}{r.coursesPlat} plat
+                    {r.pays !== 'FRA' && r.pays ? r.pays + ' · ' : ''}{familleResume(r.familles) || `${r.courses} c.`}
                   </span>
                 </button>
               ))}
@@ -261,8 +277,12 @@ export default function PlatIA() {
             </div>
           )}
 
+          <DisciplineFilter courses={reunion.courses} value={filtreFamille} onChange={setFiltreFamille} />
+
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {reunion.courses.map((c) => (
+            {reunion.courses
+              .filter((c) => filtreFamille === 'all' || (c.famille || 'plat') === filtreFamille)
+              .map((c) => (
               <button
                 key={c.numOrdre}
                 onClick={() => ouvrirCourse(c)}
@@ -271,7 +291,7 @@ export default function PlatIA() {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold">C{c.numOrdre}</span>
+                  <span className="font-bold">{FAMILY_ICON[c.famille] || '🏇'} C{c.numOrdre}</span>
                   <Badge className="bg-green-soft text-green">{c.badge}</Badge>
                 </div>
                 <div className="mt-1 truncate text-sm">{c.libelle}</div>
@@ -308,6 +328,32 @@ export default function PlatIA() {
   )
 }
 
+// Chips de filtre par discipline au-dessus des courses d'une réunion. Seules les
+// familles réellement présentes dans la réunion sont proposées ; masqué quand la
+// réunion ne contient qu'une seule famille (rien à filtrer).
+function DisciplineFilter({ courses, value, onChange }) {
+  const counts = { plat: 0, trot: 0, obstacle: 0 }
+  for (const c of courses) counts[c.famille || 'plat']++
+  const present = FAMILIES.filter((f) => counts[f] > 0)
+  if (present.length <= 1) return null
+  const Chip = ({ id, label }) => (
+    <button
+      onClick={() => onChange(id)}
+      className={`chip border text-sm ${value === id ? 'bg-green text-white border-green' : 'border-line text-muted hover:border-green'}`}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <div className="mb-3 flex flex-wrap gap-2">
+      <Chip id="all" label={`Toutes (${courses.length})`} />
+      {present.map((f) => (
+        <Chip key={f} id={f} label={`${FAMILY_ICON[f]} ${FAMILY_LABEL[f]} (${counts[f]})`} />
+      ))}
+    </div>
+  )
+}
+
 // === Tableau d'analyse d'une course =========================================
 function CourseTable({ analyse, onReanalyser, busy }) {
   const { openHorse } = useApp()
@@ -321,7 +367,7 @@ function CourseTable({ analyse, onReanalyser, busy }) {
 
   return (
     <Section
-      title={`C${analyse.course} — ${analyse.libelle}`}
+      title={`${FAMILY_ICON[analyse.famille] || '🏇'} C${analyse.course} — ${analyse.libelle}`}
       right={
         <button onClick={onReanalyser} disabled={busy}
           className="chip border border-line text-muted hover:border-green disabled:opacity-40">Ré-analyser</button>
@@ -547,7 +593,7 @@ function BacktestPanel({ optimise = false }) {
       </div>
 
       {reunions && !reunions.length && (
-        <EmptyState icon="📭" title="Aucune analyse en cache" hint="Analyse au moins une réunion de plat avant de lancer le test." />
+        <EmptyState icon="📭" title="Aucune analyse en cache" hint="Analyse au moins une réunion avant de lancer le test." />
       )}
 
       {running && prog && (

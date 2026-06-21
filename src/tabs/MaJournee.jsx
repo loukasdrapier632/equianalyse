@@ -48,7 +48,7 @@ export default function MaJournee() {
         <EmptyState
           icon="🌙"
           title="Pas encore de résumé pour ce jour"
-          hint="Le résumé est préparé chaque matin par l'analyse Plat IA. Lance « run-platia » pour ce jour si besoin."
+          hint="Le résumé est préparé chaque matin par l'Analyse IA (plat · trot · obstacle). Lance « run-platia » pour ce jour si besoin."
         />
       )}
 

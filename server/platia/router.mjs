@@ -1,6 +1,6 @@
-// Routeur « Plat IA » monté sous /api/platia : reprend le backend autonome
-// plat-ia (3 algos déterministes plat + synthèse Claude facultative) et ajoute
-// l'inventaire des analyses en cache pour le backtest « test des résultats ».
+// Routeur « Analyse IA » monté sous /api/platia : reprend le backend autonome
+// plat-ia (algos déterministes plat · trot · obstacle + synthèse Claude
+// facultative) et ajoute l'inventaire des analyses en cache pour le backtest.
 // La partie IA (Claude CLI) ne tourne qu'en local ; les scores déterministes et
 // le scraping Geny fonctionnent aussi en prod (Render). Sans Claude, iaError est
 // renseigné mais les scores restent calculés.
@@ -8,7 +8,7 @@ import express from 'express'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getProgramme, getParticipants } from './pmu.mjs'
-import { detectType } from './detect.mjs'
+import { detectType, disciplineFamily } from './detect.mjs'
 import { analyseCourse, getAnalyse } from './analyse.mjs'
 import { resolveClaudeBin } from './claude.mjs'
 import { DATA_DIR, diskGet } from './cache.mjs'
@@ -20,31 +20,38 @@ export const platiaRouter = express.Router()
 platiaRouter.use(express.json())
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 
-// Réunions du jour comportant au moins une course de plat.
+// Réunions du jour (toutes disciplines), avec le décompte de courses par famille
+// (plat · trot · obstacle) pour que l'onglet puisse les filtrer.
 platiaRouter.get('/programme/:date', async (req, res) => {
   const { date } = req.params
   if (!ISO.test(date)) return res.status(400).json({ error: 'date attendue au format AAAA-MM-JJ' })
   try {
     const prog = await getProgramme(date)
     const reunions = (prog.programme?.reunions || [])
-      .map((r) => ({
-        numOfficiel: r.numOfficiel,
-        hippodrome: r.hippodrome?.libelleCourt || r.hippodrome?.libelleLong || '?',
-        pays: r.pays?.code || null,
-        meteo: r.meteo
-          ? { temperature: r.meteo.temperature, ciel: r.meteo.nebulositeLibelleCourt, vent: r.meteo.forceVent }
-          : null,
-        coursesPlat: (r.courses || []).filter((c) => c.discipline === 'PLAT').length,
-        courses: (r.courses || []).length,
-      }))
-      .filter((r) => r.coursesPlat > 0)
+      .map((r) => {
+        const courses = r.courses || []
+        const familles = { plat: 0, trot: 0, obstacle: 0 }
+        for (const c of courses) familles[disciplineFamily(c.discipline)]++
+        return {
+          numOfficiel: r.numOfficiel,
+          hippodrome: r.hippodrome?.libelleCourt || r.hippodrome?.libelleLong || '?',
+          pays: r.pays?.code || null,
+          meteo: r.meteo
+            ? { temperature: r.meteo.temperature, ciel: r.meteo.nebulositeLibelleCourt, vent: r.meteo.forceVent }
+            : null,
+          familles,
+          courses: courses.length,
+        }
+      })
+      .filter((r) => r.courses > 0)
     res.json({ date, reunions })
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) })
   }
 })
 
-// Courses de plat d'une réunion, avec type détecté et état d'analyse.
+// Courses d'une réunion (toutes disciplines), avec famille + type détectés et
+// état d'analyse.
 platiaRouter.get('/reunion/:date/:r', async (req, res) => {
   const { date, r } = req.params
   if (!ISO.test(date)) return res.status(400).json({ error: 'date invalide' })
@@ -52,14 +59,20 @@ platiaRouter.get('/reunion/:date/:r', async (req, res) => {
     const prog = await getProgramme(date)
     const reunion = (prog.programme?.reunions || []).find((x) => x.numOfficiel === Number(r))
     if (!reunion) return res.status(404).json({ error: `R${r} introuvable` })
-    const plat = (reunion.courses || []).filter((c) => c.discipline === 'PLAT')
+    const courses = reunion.courses || []
     const out = []
-    for (const c of plat) {
+    for (const c of courses) {
+      // Seul l'algo plat « inédits » a besoin des participants (taux d'inédits) ;
+      // trot/obstacle se détectent sur la seule discipline → on épargne l'appel PMU.
       let type
-      try {
-        const parts = await getParticipants(date, r, c.numOrdre)
-        type = detectType(c, parts.participants || [])
-      } catch {
+      if (disciplineFamily(c.discipline) === 'plat') {
+        try {
+          const parts = await getParticipants(date, r, c.numOrdre)
+          type = detectType(c, parts.participants || [])
+        } catch {
+          type = detectType(c, [])
+        }
+      } else {
         type = detectType(c, [])
       }
       out.push({
@@ -69,6 +82,7 @@ platiaRouter.get('/reunion/:date/:r', async (req, res) => {
         heureDepart: c.heureDepart,
         partants: c.nombreDeclaresPartants,
         montantPrix: c.montantPrix,
+        famille: type.family,
         algo: type.algo,
         badge: type.badge,
         analysee: !!getAnalyse(date, Number(r), c.numOrdre),

@@ -16,7 +16,7 @@ const TABS = [
   ['hommeschevaux', 'Homme/Chevaux', '👤'],
   ['baisses', 'Baisses', '📉'],
   ['racheter', 'À racheter', '⭐'],
-  ['platia', 'Plat IA', '🏁'],
+  ['platia', 'Analyse IA', '🤖'],
   ['engagements', 'Engagements', '📋'],
   ['media', 'Média', '📰'],
   ['papier', 'Papier', '📝'],
