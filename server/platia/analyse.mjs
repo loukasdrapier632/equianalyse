@@ -12,6 +12,8 @@ import {
   valeurHandicap, lignesReference, musiqueScore, premierHandicap,
   scoreGlobal, terrainBucket,
 } from './criteres.mjs'
+import { fiabiliteTrot, aptitudeTrot } from './criteres-trot.mjs'
+import { experienceObstacle, fiabiliteObstacle } from './criteres-obstacle.mjs'
 
 // Poids des critères par algo (renormalisés sur les critères présents).
 // Valeurs initiales raisonnées — à affiner sur des courses réelles.
@@ -19,13 +21,24 @@ const POIDS = {
   inedits: { origines: 40, entraineur: 35, jockey: 25 },
   handicap: { dernieresPerfs: 22, valeur: 16, terrain: 14, lignes: 12, hippodrome: 9, entraineur: 12, jockey: 8, musique: 7 },
   conditions: { dernieresPerfs: 28, lignes: 18, terrain: 14, hippodrome: 8, entraineur: 14, jockey: 10, musique: 8 },
+  trot: { dernieresPerfs: 26, musique: 12, fiabilite: 16, aptitude: 12, hippodrome: 10, entraineur: 14, jockey: 10 },
+  obstacle: { dernieresPerfs: 26, musique: 12, fiabilite: 16, experience: 12, terrain: 10, hippodrome: 8, entraineur: 10, jockey: 6 },
 }
 
 const LABELS = {
   origines: 'Origines (lignée)', dernieresPerfs: 'Dernières perfs', valeur: 'Valeur handicap',
   terrain: 'Aptitude terrain', lignes: 'Lignes de référence', hippodrome: 'Hippodrome du jour',
   entraineur: 'Forme entraîneur', jockey: 'Forme jockey', musique: 'Musique',
+  fiabilite: 'Fiabilité', aptitude: 'Aptitude trot', experience: 'Expérience obstacle',
 }
+
+// Cote PMU du partant (dernier rapport direct, repli sur le rapport de référence).
+function coteOf(p) {
+  return p.dernierRapportDirect?.rapport ?? p.dernierRapportReference?.rapport ?? null
+}
+
+// Mot de la discipline pour le prompt IA.
+const DISC_MOT = { plat: 'plat', trot: 'trot', obstacle: 'obstacle (haies/steeple)' }
 
 const keyOf = (d, R, C) => `${d}_r${R}c${C}`
 
@@ -119,7 +132,23 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
     let flags = []
     if (p.indicateurInedit) flags.push('Inédit')
 
-    if (type.algo === 'inedits') {
+    if (type.family === 'trot') {
+      criteres.dernieresPerfs = dernieresPerfs(gPerfs)
+      criteres.musique = musiqueScore(p.musique)
+      criteres.fiabilite = fiabiliteTrot(p.musique, gPerfs)
+      criteres.aptitude = aptitudeTrot(p.musique, gPerfs, course.specialite || course.discipline)
+      criteres.hippodrome = reussiteHippodrome(gPerfs, hippoLib)
+      if ((criteres.fiabilite.disqRate ?? 0) >= 0.34) flags.push('Sujet à la faute')
+    } else if (type.family === 'obstacle') {
+      criteres.dernieresPerfs = dernieresPerfs(gPerfs)
+      criteres.musique = musiqueScore(p.musique)
+      criteres.fiabilite = fiabiliteObstacle(p.musique, gPerfs)
+      criteres.experience = experienceObstacle(p.musique, gPerfs)
+      criteres.terrain = aptitudeTerrain(gPerfs, bucketCible)
+      criteres.hippodrome = reussiteHippodrome(gPerfs, hippoLib)
+      if (criteres.experience.inedit) flags.push('Débute en obstacle')
+      if ((criteres.fiabilite.fallRate ?? 0) >= 0.34) flags.push('Sujet à la chute')
+    } else if (type.algo === 'inedits') {
       const pere = fiche?.cheval?.pere || p.nomPere
       const pereMere = fiche?.cheval?.pereMere || p.nomPereMere
       criteres.origines = scoreOrigines(pere, pereMere, sireRatings, bucketCible)
@@ -155,6 +184,7 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       mere: fiche?.cheval?.mere || p.nomMere || null,
       pereMere: fiche?.cheval?.pereMere || p.nomPereMere || null,
       handicapValeur: p.handicapValeur ?? null,
+      cote: coteOf(p),
       flags,
       genyTrouve: !!fiche,
       criteres: Object.fromEntries(
@@ -172,6 +202,8 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
     distance: course.distance,
     heureDepart: course.heureDepart,
     discipline: course.discipline,
+    famille: type.family,
+    quinte: (course.paris || []).some((x) => /QUINTE/.test(x?.codePari || x?.typePari || '')),
     algo: type.algo,
     badge: type.badge,
     terrain: bucketCible,
@@ -214,7 +246,7 @@ function promptCourse(a) {
     })
     .join('\n')
 
-  return `Tu es journaliste hippique spécialiste du plat français. Course : "${a.libelle}" (${a.badge}), ${a.distance}m, ${a.hippodrome}, le ${dateFr}. Terrain : ${a.terrain || 'non encore publié'}.
+  return `Tu es journaliste hippique spécialiste du ${DISC_MOT[a.famille] || 'plat'} français. Course : "${a.libelle}" (${a.badge}), ${a.distance}m, ${a.hippodrome}, le ${dateFr}. Terrain : ${a.terrain || 'non encore publié'}.
 
 Des scores DÉTERMINISTES ont déjà été calculés à partir des données PMU et Geny (ne les recalcule pas, ne les contredis pas sans raison sourcée) :
 ${liste}

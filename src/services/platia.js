@@ -17,6 +17,7 @@ export const getReunion = (date, r) => call(`/api/platia/reunion/${date}/${r}`)
 export const getAnalyse = (date, r, c) => call(`/api/platia/analyse/${date}/${r}/${c}`)
 export const getSante = () => call('/api/platia/sante')
 export const listAnalyses = () => call('/api/platia/analyses').then((d) => d.analyses || [])
+export const getDigest = (date) => call(`/api/platia/digest/${date}`)
 
 export const postAnalyse = (date, r, c, body = {}) =>
   call(`/api/platia/analyse/${date}/${r}/${c}`, {

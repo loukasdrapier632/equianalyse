@@ -12,8 +12,11 @@
 //   node server/platia/cron.mjs --force              # ré-analyse même si déjà en cache
 //   node server/platia/cron.mjs --max 3              # limite le nombre de courses (test)
 //   node server/platia/cron.mjs --no-ia              # scores seuls, sans appeler Claude
+//   node server/platia/cron.mjs --discipline trot    # plat | trot | obstacle | all (défaut: all)
 import { getProgramme } from './pmu.mjs'
 import { analyseCourse, getAnalyse } from './analyse.mjs'
+import { disciplineFamily } from './detect.mjs'
+import { writeDigest } from './digest.mjs'
 
 // --- args ---------------------------------------------------------------------
 const args = process.argv.slice(2)
@@ -25,6 +28,8 @@ const DAYS = parseInt(val('--days', '1'), 10)
 const MAX = parseInt(val('--max', '0'), 10) || Infinity
 const ONLY_R = val('--reunion', null) != null ? Number(val('--reunion', null)) : null
 const START = val('--date', null) // AAAA-MM-JJ
+const WANT = String(val('--discipline', 'all') || 'all').toLowerCase() // plat|trot|obstacle|all
+const wanted = (disc) => WANT === 'all' || disciplineFamily(disc) === WANT
 
 // --- helpers ------------------------------------------------------------------
 const todayISO = () => new Date().toISOString().slice(0, 10)
@@ -37,7 +42,7 @@ const addDays = (iso, n) => {
 // --- main ---------------------------------------------------------------------
 const base = START || todayISO()
 console.log(
-  `Plat IA — analyse en lot — ${DAYS} jour(s) dès ${base}` +
+  `Plat IA — analyse en lot — ${DAYS} jour(s) dès ${base} — discipline : ${WANT}` +
   `${IA ? ' (scores + IA)' : ' (scores seuls)'}${FORCE ? ' [force]' : ''}`
 )
 
@@ -56,11 +61,11 @@ for (let i = 0; i < DAYS && attempts < MAX; i++) {
   const reunions = (prog.programme?.reunions || []).filter((r) => ONLY_R == null || r.numOfficiel === ONLY_R)
   for (const r of reunions) {
     if (attempts >= MAX) break
-    const plat = (r.courses || []).filter((c) => c.discipline === 'PLAT')
-    if (!plat.length) continue
+    const sel = (r.courses || []).filter((c) => wanted(c.discipline))
+    if (!sel.length) continue
     const hippo = r.hippodrome?.libelleCourt || r.hippodrome?.libelleLong || '?'
 
-    for (const c of plat) {
+    for (const c of sel) {
       if (attempts >= MAX) break
       if (!FORCE && getAnalyse(dateISO, r.numOfficiel, c.numOrdre)) { skipped++; continue }
       attempts++
@@ -93,4 +98,17 @@ if (IA && iaFail) {
     '⚠️ Synthèse IA manquante sur certaines courses : le CLI claude est-il installé et connecté ' +
     '(lance une fois « claude /login ») ? Sinon définis PLATIA_CLAUDE_BIN.'
   )
+}
+
+// --- Digest « Ma Journée » du jour de base (Quinté + coups sûrs + value bets) ----
+// Construit à partir de TOUTES les analyses en cache pour ce jour (y compris les
+// courses déjà analysées lors d'un run précédent), pas seulement celles du run.
+try {
+  const dig = writeDigest(base)
+  console.log(
+    `📋 Digest ${base} : ${dig.coupsSurs.length} coup(s) sûr(s), ` +
+    `${dig.valueBets.length} value bet(s)${dig.quinte ? ', Quinté+ inclus' : ''}.`
+  )
+} catch (e) {
+  console.log(`⚠️ Digest « Ma Journée » non généré : ${String(e.message || e)}`)
 }

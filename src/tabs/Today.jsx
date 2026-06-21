@@ -1,6 +1,9 @@
 // Onglet Aujourd'hui : programme réel du jour. Deux vues au choix —
 // « Réunions » (accordéon : on déroule la réunion voulue) et « Courses »
 // (toutes les courses à plat, triées par heure de départ).
+// Le sélecteur de date (à côté du raccourci Hier/Auj./Demain) permet de remonter
+// à N'IMPORTE QUELLE date passée — c'est l'ancien onglet « Archives » fusionné
+// ici : programme + résultats réels + notes étoilées des courses déjà courues.
 import { useEffect, useMemo, useState } from 'react'
 import { getProgramme, peekProgramme, flattenProgramme, disciplineLabel } from '../services/pmu.js'
 import { toPmuDate, fromPmuDate, pmuToIso, hhmm, raceStatus, frDate } from '../utils/dates.js'
@@ -65,7 +68,16 @@ export default function Today() {
         </div>
       </div>
 
-      <DayNav offset={dayOffset} setOffset={setDayOffset} />
+      <div className="flex items-center gap-3 flex-wrap">
+        <DayNav offset={dayOffset} setOffset={setDayOffset} />
+        <input
+          type="date"
+          className="input max-w-44"
+          value={pmuToIso(pmuDate)}
+          onChange={(e) => e.target.value && setDayOffset(offsetFromIso(e.target.value))}
+          title="Choisir une date — une date passée affiche les archives (résultats + notes)"
+        />
+      </div>
 
       {error && !showFgFallback && <ErrorBanner message={error} />}
       {!prog && !error && !showFgFallback && <Spinner label="Chargement du programme PMU…" />}
@@ -101,6 +113,13 @@ export default function Today() {
       )}
     </div>
   )
+}
+
+// Décalage en jours entre aujourd'hui et une date ISO (midi pour éviter le DST).
+function offsetFromIso(iso) {
+  const today = new Date(); today.setHours(12, 0, 0, 0)
+  const picked = new Date(iso + 'T12:00:00')
+  return Math.round((picked - today) / 86400e3)
 }
 
 // Navigation par jour, façon PMU : Hier · Auj. · Demain · jours suivants.

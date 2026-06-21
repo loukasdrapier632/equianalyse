@@ -1,13 +1,15 @@
 @echo off
-REM Analyse EN LOT les courses de plat (scores + synthese IA Claude locale) puis
-REM pousse les JSON sur GitHub -> Render redeploie et sert l'IA. A lancer EN LOCAL
-REM (le CLI claude n'existe que sur ta machine, jamais sur Render).
+REM Analyse EN LOT les courses (plat + trot + obstacle : scores + synthese IA
+REM Claude locale), genere le digest « Ma Journee », puis pousse les JSON sur
+REM GitHub -> Render redeploie et sert l'IA. A lancer EN LOCAL (le CLI claude
+REM n'existe que sur ta machine, jamais sur Render).
 REM
 REM Usage :
-REM   run-platia.cmd                      analyse aujourd'hui, toutes les courses de plat
-REM   run-platia.cmd --date 2026-06-21    un jour precis
-REM   run-platia.cmd --reunion 2          une seule reunion
-REM   run-platia.cmd --force              re-analyse meme si deja en cache
+REM   run-platia.cmd                       analyse aujourd'hui, toutes disciplines
+REM   run-platia.cmd --discipline plat     restreint a plat (ou trot / obstacle)
+REM   run-platia.cmd --date 2026-06-21     un jour precis
+REM   run-platia.cmd --reunion 2           une seule reunion
+REM   run-platia.cmd --force               re-analyse meme si deja en cache
 REM Tous les arguments sont transmis tels quels a cron.mjs.
 cd /d "C:\Users\louka\EquiAnalyse-v2"
 
@@ -24,7 +26,7 @@ if errorlevel 1 (
 
 echo.
 echo === Envoi des analyses vers GitHub ^(Render^) ===
-git add server/platia/data/analyses/*.json
+git add server/platia/data/analyses/*.json server/platia/data/digest/*.json
 git diff --cached --quiet
 if errorlevel 1 (
   git commit -m "Analyses Plat IA du %DATE%"

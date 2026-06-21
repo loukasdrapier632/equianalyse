@@ -11,7 +11,8 @@ import { getProgramme, getParticipants } from './pmu.mjs'
 import { detectType } from './detect.mjs'
 import { analyseCourse, getAnalyse } from './analyse.mjs'
 import { resolveClaudeBin } from './claude.mjs'
-import { DATA_DIR } from './cache.mjs'
+import { DATA_DIR, diskGet } from './cache.mjs'
+import { buildDigest } from './digest.mjs'
 
 export const platiaRouter = express.Router()
 // Le serveur principal ne monte pas express.json() globalement : on le scope ici
@@ -100,6 +101,19 @@ platiaRouter.post('/analyse/:date/:r/:c', async (req, res) => {
   try {
     const a = await analyseCourse(date, Number(r), Number(c), { terrain, force, ia })
     res.json(a)
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) })
+  }
+})
+
+// Digest « Ma Journée » : Quinté+ + coups sûrs + value bets du jour. Servi depuis
+// le cache écrit par le cron ; recalculé à la volée à partir des analyses en cache
+// s'il n'existe pas encore (ex: en prod juste après le push des analyses).
+platiaRouter.get('/digest/:date', (req, res) => {
+  const { date } = req.params
+  if (!ISO.test(date)) return res.status(400).json({ error: 'date invalide' })
+  try {
+    res.json(diskGet('digest', date) || buildDigest(date))
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) })
   }

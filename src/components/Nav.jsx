@@ -11,22 +11,20 @@ import { onAlertsChange, unreadCount } from '../services/alerts.js'
 // [id, label, icône]
 const TABS = [
   ['aujourdhui', "Aujourd'hui", '📅'],
+  ['majournee', 'Ma journée', '☀️'],
   ['recherche', 'Recherche', '🔍'],
   ['hommeschevaux', 'Homme/Chevaux', '👤'],
-  ['quinte', 'Quinté+', '➕'],
   ['baisses', 'Baisses', '📉'],
   ['racheter', 'À racheter', '⭐'],
-  ['agenda', 'Agenda', '🗓️'],
   ['platia', 'Plat IA', '🏁'],
   ['engagements', 'Engagements', '📋'],
   ['media', 'Média', '📰'],
   ['papier', 'Papier', '📝'],
   ['journal', 'Journal', '📓'],
-  ['archives', 'Archives', '🗂️'],
   ['data', 'Data', '📊'],
 ]
 // Onglets directement accessibles dans la barre du bas (le reste va sous « Plus »).
-const BOTTOM = ['aujourdhui', 'recherche', 'quinte', 'platia']
+const BOTTOM = ['aujourdhui', 'majournee', 'platia', 'recherche']
 
 export default function Nav() {
   const { tab, setTab, watchlistOpen, setWatchlistOpen, alertsOpen, setAlertsOpen } = useApp()
