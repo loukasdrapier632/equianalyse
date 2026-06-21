@@ -1,0 +1,33 @@
+@echo off
+REM Analyse EN LOT les courses de plat (scores + synthese IA Claude locale) puis
+REM pousse les JSON sur GitHub -> Render redeploie et sert l'IA. A lancer EN LOCAL
+REM (le CLI claude n'existe que sur ta machine, jamais sur Render).
+REM
+REM Usage :
+REM   run-platia.cmd                      analyse aujourd'hui, toutes les courses de plat
+REM   run-platia.cmd --date 2026-06-21    un jour precis
+REM   run-platia.cmd --reunion 2          une seule reunion
+REM   run-platia.cmd --force              re-analyse meme si deja en cache
+REM Tous les arguments sont transmis tels quels a cron.mjs.
+cd /d "C:\Users\louka\EquiAnalyse-v2"
+
+echo === Analyse Plat IA (peut prendre plusieurs minutes par course) ===
+"D:\node.exe" server\platia\cron.mjs %*
+if errorlevel 1 (
+  echo.
+  echo X L'analyse a echoue ^(code %ERRORLEVEL%^) : rien n'est pousse.
+  exit /b %ERRORLEVEL%
+)
+
+echo.
+echo === Envoi des analyses vers GitHub ^(Render^) ===
+git add server/platia/data/analyses/*.json
+git diff --cached --quiet
+if errorlevel 1 (
+  git commit -m "Analyses Plat IA du %DATE%"
+  git push
+  echo.
+  echo OK : pousse. Render redeploie dans ~2-3 min, l'IA sera visible ensuite.
+) else (
+  echo Rien de nouveau a pousser ^(analyses deja a jour^).
+)
