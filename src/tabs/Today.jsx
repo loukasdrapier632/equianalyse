@@ -192,6 +192,7 @@ function CourseRow({ pmuDate, R, C, hippo, c, showHippo }) {
 }
 
 function ReunionBlock({ reunion, pmuDate, defaultOpen }) {
+  const { openReunionRecap } = useApp()
   const [open, setOpen] = useState(!!defaultOpen)
   const [cordesAvail, setCordesAvail] = useState(undefined)
   const hippo = reunion.hippodrome?.libelleCourt || reunion.hippodrome?.libelleLong || '—'
@@ -210,6 +211,15 @@ function ReunionBlock({ reunion, pmuDate, defaultOpen }) {
       </button>
       {open && (
         <>
+          <div className="px-4 py-2 border-b border-line">
+            <button
+              onClick={() => openReunionRecap(reunion, pmuDate)}
+              className="chip border border-green text-green hover:bg-green-soft font-semibold"
+              title="Toutes les courses de la réunion sur une page, avec la sélection IA — imprimable"
+            >
+              👁️ Coup d'œil imprimable
+            </button>
+          </div>
           <ul className="divide-y divide-line">
             {list.map((c) => (
               <li key={c.numOrdre}>

@@ -18,6 +18,7 @@ const RaceCard = lazy(load.RaceCard)
 const HorseSheet = lazy(load.HorseSheet)
 const PersonSheet = lazy(load.PersonSheet)
 const ArchivedRace = lazy(load.ArchivedRace)
+const ReunionRecap = lazy(load.ReunionRecap)
 const Search = lazy(load.recherche)
 const HommeChevaux = lazy(load.hommeschevaux)
 const BaisseCote = lazy(load.baisses)
@@ -46,6 +47,7 @@ function Main() {
           {top?.kind === 'horse' && <HorseSheet nom={top.nom} perfCtx={top.perfCtx} />}
           {top?.kind === 'person' && <PersonSheet personKind={top.personKind} nom={top.nom} genyId={top.genyId} />}
           {top?.kind === 'archivedRace' && <ArchivedRace race={top.race} highlight={top.highlight} />}
+          {top?.kind === 'reunionRecap' && <ReunionRecap reunion={top.reunion} pmuDate={top.pmuDate} />}
         </Suspense>
       </ErrorBoundary>
     </main>

@@ -31,7 +31,29 @@ export default function Nav() {
   const [theme, setThemeState] = useState(getTheme())
   const [unread, setUnread] = useState(unreadCount())
   const [sheetOpen, setSheetOpen] = useState(false) // feuille « Plus » (mobile)
+  const [installPrompt, setInstallPrompt] = useState(null) // PWA : event beforeinstallprompt
   useEffect(() => onAlertsChange(() => setUnread(unreadCount())), [])
+
+  // PWA installable : on capture l'événement (Chrome/Edge/Android) pour proposer un
+  // bouton « Installer » maison. iOS Safari ne déclenche rien → bouton masqué (l'ajout
+  // à l'écran d'accueil s'y fait via Partager, déjà géré par les meta apple-*).
+  useEffect(() => {
+    const onPrompt = (e) => { e.preventDefault(); setInstallPrompt(e) }
+    const onInstalled = () => setInstallPrompt(null)
+    window.addEventListener('beforeinstallprompt', onPrompt)
+    window.addEventListener('appinstalled', onInstalled)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt)
+      window.removeEventListener('appinstalled', onInstalled)
+    }
+  }, [])
+
+  const install = async () => {
+    if (!installPrompt) return
+    installPrompt.prompt()
+    await installPrompt.userChoice.catch(() => {})
+    setInstallPrompt(null)
+  }
   // Échap ferme la feuille ; on bloque le scroll de fond tant qu'elle est ouverte.
   useEffect(() => {
     if (!sheetOpen) return
@@ -55,13 +77,22 @@ export default function Nav() {
 
   return (
     <>
-      <header className="banner-green sticky top-0 z-40 shadow-md pt-[env(safe-area-inset-top)]">
+      <header className="banner-green sticky top-0 z-40 shadow-md pt-[env(safe-area-inset-top)] no-print">
         <div className="max-w-6xl mx-auto px-3 sm:px-4">
           <div className="flex items-center justify-between h-14">
             <button onClick={() => setTab('aujourdhui')} className="heading text-xl sm:text-2xl font-semibold tracking-wider">
               🏇 Equi<span className="text-gold">Analyse</span>
             </button>
             <div className="flex items-center gap-2">
+              {installPrompt && (
+                <button
+                  onClick={install}
+                  className="chip border border-gold bg-gold/20 text-white hover:bg-gold/30"
+                  title="Installer EquiAnalyse comme une application"
+                >
+                  ⬇️<span className="hidden sm:inline ml-1">Installer</span>
+                </button>
+              )}
               <button
                 onClick={toggleTheme}
                 className="chip border border-white/30 text-white hover:bg-white/10"
@@ -111,7 +142,7 @@ export default function Nav() {
       </header>
 
       {/* Barre d'onglets fixe en bas (mobile uniquement) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-line shadow-[0_-2px_10px_rgba(0,0,0,0.08)] pb-[env(safe-area-inset-bottom)]">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-line shadow-[0_-2px_10px_rgba(0,0,0,0.08)] pb-[env(safe-area-inset-bottom)] no-print">
         <div className="flex items-stretch">
           {bottom.map(([id, label, icon]) => (
             <TabButton key={id} active={tab === id} icon={icon} label={label} onClick={() => go(id)} onPrefetch={() => prefetchTab(id)} />

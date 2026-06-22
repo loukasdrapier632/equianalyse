@@ -1,11 +1,16 @@
 // Recherche : autocomplétion sur la base mémorielle locale (chevaux réels
 // déjà croisés via PMU) + annuaire Geny des jockeys et entraîneurs.
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { searchHorses, horseCount, onDbChange } from '../services/horsesDB.js'
 import { isFollowed } from '../services/watchlist.js'
 import { genySearch } from '../services/external.js'
+import { getProgramme, flattenProgramme } from '../services/pmu.js'
+import { toPmuDate, fromPmuDate, frDate } from '../utils/dates.js'
 import { useApp } from '../components/AppContext.jsx'
 import { EmptyState, Spinner } from '../components/ui.jsx'
+
+// Normalise pour une comparaison insensible à la casse et aux accents.
+const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
 
 export default function Search() {
   const { openHorse } = useApp()
@@ -19,10 +24,10 @@ export default function Search() {
   return (
     <div className="space-y-4 max-w-2xl mx-auto">
       <div className="card p-4">
-        <h2 className="heading text-lg text-green-deep mb-2">Rechercher un cheval</h2>
+        <h2 className="heading text-lg text-green-deep mb-2">Recherche</h2>
         <input
           className="input text-base"
-          placeholder="Nom du cheval (min. 2 lettres)…"
+          placeholder="Cheval, jockey, entraîneur ou hippodrome (min. 2 lettres)…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           autoFocus
@@ -55,10 +60,72 @@ export default function Search() {
         </div>
       )}
 
+      {q.length >= 2 && <HippoResults q={q} />}
+
       {q.length >= 3 && <PersonResults q={q} />}
 
       {q.length < 2 && count === 0 && (
         <EmptyState icon="🧠" title="La mémoire est vide" hint="Ouvrez l'onglet Aujourd'hui : les partants seront automatiquement indexés." />
+      )}
+    </div>
+  )
+}
+
+// Hippodromes en course aujourd'hui ou dans les jours à venir (programme PMU réel).
+// Taper un hippodrome ouvre directement la vue « coup d'œil » de sa réunion.
+const HIPPO_DAYS = 5 // aujourd'hui + 4 jours suivants
+
+function HippoResults({ q }) {
+  const { openReunionRecap } = useApp()
+  const [reunions, setReunions] = useState(null) // [{ reunion, pmuDate }]
+
+  // Charge une seule fois la fenêtre de jours (cache PMU partagé côté service).
+  useEffect(() => {
+    let dead = false
+    const dates = Array.from({ length: HIPPO_DAYS }, (_, i) => {
+      const d = new Date(); d.setDate(d.getDate() + i)
+      return toPmuDate(d)
+    })
+    Promise.all(dates.map((pmuDate) =>
+      getProgramme(pmuDate)
+        .then((prog) => flattenProgramme(prog).reunions.map((reunion) => ({ reunion, pmuDate })))
+        .catch(() => [])
+    ))
+      .then((lists) => !dead && setReunions(lists.flat()))
+      .catch(() => !dead && setReunions([]))
+    return () => { dead = true }
+  }, [])
+
+  const matches = useMemo(() => {
+    if (!reunions) return null
+    const nq = norm(q)
+    return reunions
+      .filter(({ reunion }) => norm(reunion.hippodrome?.libelleCourt || reunion.hippodrome?.libelleLong).includes(nq))
+      .slice(0, 8)
+  }, [reunions, q])
+
+  if (matches && !matches.length) return null
+  return (
+    <div className="card overflow-hidden">
+      <div className="px-4 py-2 text-xs font-semibold text-muted uppercase border-b border-line">
+        Hippodromes (programme PMU à venir)
+      </div>
+      {!matches && <Spinner label="Lecture du programme…" />}
+      {matches && (
+        <div className="divide-y divide-line">
+          {matches.map(({ reunion, pmuDate }) => (
+            <button
+              key={`${pmuDate}-${reunion.numOfficiel}`}
+              onClick={() => openReunionRecap(reunion, pmuDate)}
+              className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-green-soft/50"
+            >
+              <span>🏟️</span>
+              <span className="font-bold flex-1">{reunion.hippodrome?.libelleCourt || reunion.hippodrome?.libelleLong}</span>
+              <span className="chip bg-page text-muted capitalize">{frDate(fromPmuDate(pmuDate))}</span>
+              <span className="chip bg-green-soft text-green">R{reunion.numOfficiel} · {(reunion.courses || []).length} c.</span>
+            </button>
+          ))}
+        </div>
       )}
     </div>
   )

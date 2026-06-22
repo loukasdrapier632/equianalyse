@@ -26,6 +26,7 @@ export const load = {
   HorseSheet: () => import('../components/HorseSheet.jsx'),
   PersonSheet: () => import('../components/PersonSheet.jsx'),
   ArchivedRace: () => import('../components/ArchivedRace.jsx'),
+  ReunionRecap: () => import('../components/ReunionRecap.jsx'),
 }
 
 const idle = (fn) =>
