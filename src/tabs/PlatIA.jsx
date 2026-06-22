@@ -173,6 +173,13 @@ export default function PlatIA() {
             >
               ✨ Test des résultats optimisé
             </button>
+            <button
+              onClick={() => setBacktest((v) => (v === 'recap' ? null : 'recap'))}
+              className={`chip border ${backtest === 'recap' ? 'bg-gold text-ink border-gold' : 'border-green text-green hover:bg-green-soft'} font-semibold`}
+              title="Teste automatiquement toutes les réunions analysées et présente un bilan par réunion dans un tableau"
+            >
+              📊 Récapitulatif des tests
+            </button>
           </div>
         </div>
 
@@ -205,7 +212,9 @@ export default function PlatIA() {
         </div>
       </div>
 
-      {backtest && <BacktestPanel key={backtest} optimise={backtest === 'optimise'} />}
+      {backtest === 'recap'
+        ? <RecapPanel key="recap" />
+        : backtest && <BacktestPanel key={backtest} optimise={backtest === 'optimise'} />}
 
       {erreur && <ErrorBanner message={erreur} />}
 
@@ -708,6 +717,140 @@ function BacktestPanel({ optimise = false }) {
             </>
           )}
         </div>
+      )}
+    </Section>
+  )
+}
+
+// Regroupe les résultats course par course (res.results) en un bilan PAR RÉUNION :
+// une entrée { date, reunion, hippodrome, courses, mise, gain, net, roi }, la plus
+// récente d'abord. Le misé/gagné cumule toutes les lignes de pari réellement jouées.
+function groupByReunion(results) {
+  const map = new Map()
+  for (const r of results) {
+    const key = `${r.date}#${r.reunion}`
+    let e = map.get(key)
+    if (!e) {
+      e = { key, date: r.date, reunion: r.reunion, hippodrome: r.hippodrome, courses: 0, mise: 0, gain: 0 }
+      map.set(key, e)
+    }
+    e.courses++
+    for (const def of BET_LINES) {
+      const l = r.lines[def.key]
+      if (l?.played) { e.mise += l.mise; e.gain += l.gain }
+    }
+  }
+  return [...map.values()]
+    .map((e) => ({ ...e, net: e.gain - e.mise, roi: e.mise ? (e.gain - e.mise) / e.mise : null }))
+    .sort((x, y) =>
+      `${y.date}${String(y.reunion).padStart(2, '0')}`.localeCompare(`${x.date}${String(x.reunion).padStart(2, '0')}`)
+    )
+}
+
+// === Panneau « Récapitulatif des tests de résultats » =======================
+// Lance AUTOMATIQUEMENT le backtest strict sur TOUTES les réunions analysées en
+// cache (dès l'ouverture), puis présente un bilan par réunion — une ligne par
+// réunion (misé / gains / net / ROI) + total global. 100 % données réelles.
+function RecapPanel() {
+  const [running, setRunning] = useState(false)
+  const [prog, setProg] = useState(null)
+  const [res, setRes] = useState(null)
+  const [err, setErr] = useState(null)
+
+  useEffect(() => {
+    let annule = false
+    setRunning(true); setRes(null); setErr(null); setProg({ done: 0, total: 0 })
+    runBacktest({ onProgress: (p) => { if (!annule) setProg(p) } })
+      .then((r) => { if (!annule) setRes(r) })
+      .catch((e) => { if (!annule) setErr(e.message) })
+      .finally(() => { if (!annule) setRunning(false) })
+    return () => { annule = true }
+  }, [])
+
+  const netCls = (n) => (n > 0 ? 'text-green' : n < 0 ? 'text-rose-600' : 'text-muted')
+  const parReunion = res ? groupByReunion(res.results) : []
+
+  return (
+    <Section title="📊 Récapitulatif des tests de résultats — toutes les réunions analysées">
+      <p className="mb-3 text-xs text-muted">
+        Rejoue automatiquement la sélection de l'IA (top score, mise de <b>{STAKE} €</b> par pari) sur
+        <b> toutes les réunions analysées</b> en cache, réglée sur les arrivées et rapports PMU <b>réels</b>.
+        Une ligne par réunion ; seules les courses analysées <b>déjà arrivées</b> sont comptées.
+      </p>
+
+      {running && prog && (
+        <div className="mb-3">
+          <div className="mb-1 flex justify-between text-xs text-muted">
+            <span>Test de toutes les réunions analysées…</span>
+            <span>{prog.done}/{prog.total}</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded bg-line/40">
+            <div className="h-full bg-gold transition-all" style={{ width: `${(prog.done / Math.max(1, prog.total)) * 100}%` }} />
+          </div>
+        </div>
+      )}
+
+      {err && <ErrorBanner message={err} />}
+
+      {res && (
+        res.settled === 0 ? (
+          <EmptyState icon="🕓" title="Aucune course exploitable" hint={`${res.total} analyse(s) en cache, mais aucune n'a encore d'arrivée définitive PMU.`} />
+        ) : (
+          <div className="space-y-4">
+            {/* Bilan global */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <Stat label="Réunions testées" value={parReunion.length} />
+              <Stat label="Courses jouées" value={res.settled} />
+              <Stat label="Total misé" value={eur(res.mise)} />
+              <Stat label="Bilan net" value={eur(res.net)} cls={netCls(res.net)} sub={res.roi != null ? `ROI ${pct(res.roi)}` : null} />
+            </div>
+
+            {/* Tableau récapitulatif : une ligne par réunion */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr>
+                    <th className="th">Date</th>
+                    <th className="th">Réunion</th>
+                    <th className="th text-center">Courses</th>
+                    <th className="th text-right">Misé</th>
+                    <th className="th text-right">Gains</th>
+                    <th className="th text-right">Net</th>
+                    <th className="th text-right">ROI</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {parReunion.map((g) => (
+                    <tr key={g.key} className="hover:bg-green-soft/40">
+                      <td className="td whitespace-nowrap">{frShort(g.date)}</td>
+                      <td className="td"><span className="font-semibold">R{g.reunion}</span> {g.hippodrome}</td>
+                      <td className="td text-center">{g.courses}</td>
+                      <td className="td text-right">{eur(g.mise)}</td>
+                      <td className="td text-right">{eur(g.gain)}</td>
+                      <td className={`td text-right font-semibold ${netCls(g.net)}`}>{eur(g.net)}</td>
+                      <td className={`td text-right ${netCls(g.net)}`}>{g.roi != null ? pct(g.roi) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 border-line font-semibold">
+                    <td className="td" colSpan={2}>Total</td>
+                    <td className="td text-center">{res.settled}</td>
+                    <td className="td text-right">{eur(res.mise)}</td>
+                    <td className="td text-right">{eur(res.gain)}</td>
+                    <td className={`td text-right ${netCls(res.net)}`}>{eur(res.net)}</td>
+                    <td className={`td text-right ${netCls(res.net)}`}>{res.roi != null ? pct(res.roi) : '—'}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            <p className="text-[11px] text-muted">
+              ⚠️ Récapitulatif indicatif sur l'échantillon d'analyses en cache. Gains réglés au dividende PMU réel
+              (repli sur la cote du gagnant si le rapport manque). Le jeu comporte des risques.
+            </p>
+          </div>
+        )
       )}
     </Section>
   )

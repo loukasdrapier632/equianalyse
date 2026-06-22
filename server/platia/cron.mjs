@@ -47,6 +47,7 @@ console.log(
 )
 
 let done = 0, skipped = 0, failed = 0, iaFail = 0, attempts = 0
+const processedDays = []
 
 for (let i = 0; i < DAYS && attempts < MAX; i++) {
   const dateISO = addDays(base, i)
@@ -57,6 +58,7 @@ for (let i = 0; i < DAYS && attempts < MAX; i++) {
     console.log(`  ${dateISO} : programme PMU indisponible`)
     continue
   }
+  processedDays.push(dateISO)
 
   const reunions = (prog.programme?.reunions || []).filter((r) => ONLY_R == null || r.numOfficiel === ONLY_R)
   for (const r of reunions) {
@@ -100,15 +102,17 @@ if (IA && iaFail) {
   )
 }
 
-// --- Digest « Ma Journée » du jour de base (Quinté + coups sûrs + value bets) ----
+// --- Digest « Ma Journée » pour CHAQUE jour traité (Quinté + coups sûrs + value bets) ----
 // Construit à partir de TOUTES les analyses en cache pour ce jour (y compris les
 // courses déjà analysées lors d'un run précédent), pas seulement celles du run.
-try {
-  const dig = writeDigest(base)
-  console.log(
-    `📋 Digest ${base} : ${dig.coupsSurs.length} coup(s) sûr(s), ` +
-    `${dig.valueBets.length} value bet(s)${dig.quinte ? ', Quinté+ inclus' : ''}.`
-  )
-} catch (e) {
-  console.log(`⚠️ Digest « Ma Journée » non généré : ${String(e.message || e)}`)
+for (const day of (processedDays.length ? processedDays : [base])) {
+  try {
+    const dig = writeDigest(day)
+    console.log(
+      `📋 Digest ${day} : ${dig.coupsSurs.length} coup(s) sûr(s), ` +
+      `${dig.valueBets.length} value bet(s)${dig.quinte ? ', Quinté+ inclus' : ''}.`
+    )
+  } catch (e) {
+    console.log(`⚠️ Digest « Ma Journée » ${day} non généré : ${String(e.message || e)}`)
+  }
 }
