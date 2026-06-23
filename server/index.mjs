@@ -8,6 +8,7 @@ import { load as cheerioLoad } from 'cheerio'
 import { balancedJson, parseGenySearch, parseGenyFiche, turfostatsCourseId, parseTurfostatsCote, parseTurfostatsKeyrace, parseAadConfig, extractAutoPostForm, parseFgClassement } from './parsers.mjs'
 import { parseTrackingPdf } from './tracking.mjs'
 import { platiaRouter } from './platia/router.mjs'
+import { pushConfigured, vapidPublicKey, addSub, removeSub, listSubs, sendWelcome, sendToAll, welcomePayload } from './push.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
@@ -1316,7 +1317,43 @@ app.get('/api/fg/groupes', async (req, res) => {
 // --- Plat IA : 3 algos déterministes plat + synthèse Claude (local) + backtest -
 app.use('/api/platia', platiaRouter)
 
-app.get('/api/health', (req, res) => res.json({ ok: true, prod: PROD, at: new Date().toISOString() }))
+// --- Push notifications « Top 3 du jour » (Web Push / VAPID) ------------------
+// Routeur scopé : le serveur principal ne monte pas express.json() globalement.
+// Tout est derrière le gate ACCESS_TOKEN (le front charge avec le cookie, le cron
+// local passe ?token=…), donc seuls les clients autorisés peuvent s'abonner.
+const pushRouter = express.Router()
+pushRouter.use(express.json())
+// Clé publique VAPID pour que le front crée l'abonnement PushManager.
+pushRouter.get('/key', (req, res) => res.json({ configured: pushConfigured(), key: vapidPublicKey }))
+// Inscription d'un appareil + push de bienvenue immédiat (vérification sur le tel).
+pushRouter.post('/subscribe', async (req, res) => {
+  try {
+    const count = addSub(req.body)
+    const w = await sendWelcome(req.body)
+    res.json({ ok: true, count, welcome: w.sent === 1 })
+  } catch (e) {
+    res.status(400).json({ error: String(e.message || e) })
+  }
+})
+pushRouter.post('/unsubscribe', (req, res) => {
+  const endpoint = req.body?.endpoint
+  if (!endpoint) return res.status(400).json({ error: 'endpoint requis' })
+  res.json({ ok: true, count: removeSub(endpoint) })
+})
+// Liste des abonnements : sert au cron local pour récupérer ceux créés depuis le
+// téléphone (qui ne parle qu'à Render) avant de les commiter.
+pushRouter.get('/list', (req, res) => res.json({ subs: listSubs() }))
+// Envoi manuel d'un push de test à tous les abonnés (bouton « tester »).
+pushRouter.post('/test', async (req, res) => {
+  try {
+    res.json({ ok: true, ...(await sendToAll(welcomePayload())) })
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) })
+  }
+})
+app.use('/api/push', pushRouter)
+
+app.get('/api/health', (req, res) => res.json({ ok: true, prod: PROD, push: pushConfigured(), at: new Date().toISOString() }))
 
 // --- Front statique (prod) ----------------------------------------------------
 if (PROD) {

@@ -17,6 +17,7 @@ import { getProgramme } from './pmu.mjs'
 import { analyseCourse, getAnalyse } from './analyse.mjs'
 import { disciplineFamily } from './detect.mjs'
 import { writeDigest } from './digest.mjs'
+import { pullRemoteSubs, sendDigestPush, pushConfigured } from '../push.mjs'
 
 // --- args ---------------------------------------------------------------------
 const args = process.argv.slice(2)
@@ -115,4 +116,26 @@ for (const day of (processedDays.length ? processedDays : [base])) {
   } catch (e) {
     console.log(`⚠️ Digest « Ma Journée » ${day} non généré : ${String(e.message || e)}`)
   }
+}
+
+// --- Notifications push « Top 3 du jour » (best-effort) ----------------------
+// On récupère d'abord les abonnements créés depuis le téléphone (via Render) pour
+// les fusionner + commiter (run-platia), puis on envoie le push du jour courant.
+// Jamais bloquant : un échec n'empêche pas le push des analyses.
+if (pushConfigured()) {
+  const today = todayISO()
+  try {
+    const pull = await pullRemoteSubs()
+    if (pull.skipped) console.log(`🔔 Abonnements : ${pull.total} en local (pull ignoré : ${pull.skipped})`)
+    else console.log(`🔔 Abonnements : ${pull.pulled} récupéré(s) de Render, ${pull.total} au total`)
+    if (processedDays.includes(today)) {
+      const r = await sendDigestPush(today)
+      if (r.skipped) console.log(`🔔 Push « Top 3 » non envoyé (${r.skipped}).`)
+      else console.log(`🔔 Push « Top 3 » : ${r.sent} envoyé(s), ${r.failed} échec(s), ${r.removed} expiré(s).`)
+    }
+  } catch (e) {
+    console.log(`⚠️ Push notifications : ${String(e.message || e)}`)
+  }
+} else {
+  console.log('🔔 Push notifications désactivées (VAPID non configuré dans .env).')
 }

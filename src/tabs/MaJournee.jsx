@@ -4,6 +4,7 @@
 // pré-calculé côté serveur (digest) : ici on ne fait qu'afficher et naviguer.
 import { useEffect, useMemo, useState } from 'react'
 import { getDigest } from '../services/platia.js'
+import { isSupported, getStatus, enable, disable, sendTest } from '../services/push.js'
 import { isoToPmu, frDate, fromPmuDate, hhmm } from '../utils/dates.js'
 import { useApp } from '../components/AppContext.jsx'
 import { Spinner, ErrorBanner, EmptyState, Badge } from '../components/ui.jsx'
@@ -39,6 +40,8 @@ export default function MaJournee() {
         <h2 className="heading text-lg text-green-deep capitalize">☀️ Ma journée — {frDate(fromPmuDate(isoToPmu(date)))}</h2>
         <DayNav offset={offset} setOffset={setOffset} />
       </div>
+
+      <NotificationToggle />
 
       {digest && <FamilySummary parFamille={digest.parFamille} nbCourses={digest.nbCourses} />}
 
@@ -210,6 +213,69 @@ function FamilySummary({ parFamille = {}, nbCourses }) {
       {entries.map(([fam, n]) => (
         <span key={fam} className="chip bg-page border border-line">{FAMILY_ICON[fam] || '🏇'} {fam} · {n}</span>
       ))}
+    </div>
+  )
+}
+
+// Opt-in notifications « Top 3 du jour ». Discret quand déjà activé / non
+// supporté ; bouton d'activation sinon, + envoi d'un test une fois abonné.
+function NotificationToggle() {
+  const [status, setStatus] = useState(null) // { supported, permission, subscribed }
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState(null)
+  const [err, setErr] = useState(null)
+
+  useEffect(() => {
+    if (!isSupported()) { setStatus({ supported: false }); return }
+    getStatus().then(setStatus).catch(() => setStatus({ supported: false }))
+  }, [])
+
+  if (!status) return null
+  // Sur navigateur non compatible (ex. iPhone hors PWA installée) : conseil discret.
+  if (!status.supported) {
+    return (
+      <p className="text-xs text-muted px-1">
+        🔔 Pour recevoir le « Top 3 du matin », ajoute l'app à l'écran d'accueil puis rouvre-la depuis l'icône.
+      </p>
+    )
+  }
+
+  const run = (fn, ok) => async () => {
+    setBusy(true); setErr(null); setMsg(null)
+    try { await fn(); setStatus(await getStatus()); if (ok) setMsg(ok) }
+    catch (e) { setErr(e.message) }
+    finally { setBusy(false) }
+  }
+
+  return (
+    <div className="card px-4 py-3 flex flex-wrap items-center gap-3">
+      <span className="text-sm flex-1 min-w-[12rem]">
+        🔔 <b>Notifications « Top 3 du jour »</b>
+        <span className="block text-xs text-muted">
+          {status.subscribed ? 'Activées sur cet appareil — un push chaque matin.' : 'Reçois le récap du matin directement sur ce téléphone.'}
+        </span>
+      </span>
+      <div className="flex items-center gap-2">
+        {status.subscribed ? (
+          <>
+            <button onClick={run(sendTest, 'Test envoyé !')} disabled={busy}
+              className="rounded-full px-3 py-1.5 text-sm font-medium bg-page border border-line hover:bg-green-soft disabled:opacity-50">
+              Tester
+            </button>
+            <button onClick={run(disable)} disabled={busy}
+              className="rounded-full px-3 py-1.5 text-sm font-medium text-muted hover:text-red-600 disabled:opacity-50">
+              Désactiver
+            </button>
+          </>
+        ) : (
+          <button onClick={run(enable, 'Notifications activées ✅')} disabled={busy}
+            className="rounded-full px-4 py-1.5 text-sm font-semibold bg-green text-white hover:brightness-110 disabled:opacity-50">
+            {busy ? '…' : 'Activer'}
+          </button>
+        )}
+      </div>
+      {msg && <span className="w-full text-xs text-green-deep">{msg}</span>}
+      {err && <span className="w-full text-xs text-red-600">{err}</span>}
     </div>
   )
 }

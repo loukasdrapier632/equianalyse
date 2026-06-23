@@ -26,7 +26,7 @@ if errorlevel 1 (
 
 echo.
 echo === Envoi des analyses vers GitHub ^(Render^) ===
-git add server/platia/data/analyses/*.json server/platia/data/digest/*.json
+git add server/platia/data/analyses/*.json server/platia/data/digest/*.json server/platia/data/push-subs.json
 git diff --cached --quiet
 if errorlevel 1 (
   git commit -m "Analyses Plat IA du %DATE%"

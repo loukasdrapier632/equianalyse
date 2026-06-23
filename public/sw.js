@@ -2,7 +2,7 @@
 // shell. RÈGLE : on ne met JAMAIS en cache /api/* (données réelles PMU/stats),
 // ni les requêtes cross-origin. Navigation = réseau d'abord (fallback shell),
 // assets statiques = cache d'abord.
-const CACHE = 'ea2-shell-v6'
+const CACHE = 'ea2-shell-v7'
 
 self.addEventListener('install', () => self.skipWaiting())
 
@@ -34,4 +34,36 @@ self.addEventListener('fetch', (e) => {
       )
     )
   }
+})
+
+// --- Push notifications « Top 3 du jour » ------------------------------------
+// Le serveur envoie un JSON { title, body, url, tag }. On affiche la notification ;
+// au clic, on ouvre (ou focalise) l'app sur l'onglet Ma Journée.
+self.addEventListener('push', (e) => {
+  let data = {}
+  try { data = e.data ? e.data.json() : {} } catch { data = { body: e.data && e.data.text() } }
+  const title = data.title || 'EquiAnalyse'
+  e.waitUntil(
+    self.registration.showNotification(title, {
+      body: data.body || '',
+      icon: '/icon-512.png',
+      badge: '/icon-512.png',
+      tag: data.tag || 'equianalyse',
+      data: { url: data.url || '/' },
+      renotify: true,
+    })
+  )
+})
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  const target = (e.notification.data && e.notification.data.url) || '/'
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ('focus' in c) { c.navigate(target).catch(() => {}); return c.focus() }
+      }
+      return self.clients.openWindow(target)
+    })
+  )
 })
