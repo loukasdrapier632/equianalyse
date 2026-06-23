@@ -52,6 +52,7 @@ export default function MaJournee() {
         />
       )}
 
+      {digest?.topCoups?.length > 0 && <TopCoups rows={digest.topCoups} date={date} />}
       {digest?.quinte && <QuinteCard q={digest.quinte} date={date} />}
       {digest?.coupsSurs?.length > 0 && <CoupsSurs rows={digest.coupsSurs} date={date} />}
       {digest?.valueBets?.length > 0 && <ValueBets rows={digest.valueBets} date={date} />}
@@ -82,6 +83,39 @@ function RaceLine({ row, children, onClick }) {
       </span>
       {children}
     </button>
+  )
+}
+
+// Récap matinal : les 3 meilleurs coups du jour (confiance + value), mis en avant.
+const MEDAL = ['🥇', '🥈', '🥉']
+function TopCoups({ rows, date }) {
+  const open = useOpen(date)
+  return (
+    <div className="card overflow-hidden border-gold/60">
+      <div className="banner-green px-4 py-2.5 flex items-baseline gap-2">
+        <span className="heading text-lg font-semibold">⭐ Top {rows.length} coups du jour</span>
+        <span className="text-white/70 text-xs">· le récap du matin</span>
+      </div>
+      <ul className="divide-y divide-line">
+        {rows.map((r, i) => (
+          <li key={`${r.reunion}-${r.course}-${r.num}`}>
+            <RaceLine row={r} onClick={() => open(r)}>
+              <span className="flex items-center gap-2 shrink-0">
+                <span className="text-lg" aria-hidden>{MEDAL[i] || '•'}</span>
+                {r.isValue && r.edge != null && (
+                  <span className="chip text-[10px] bg-emerald-100 text-emerald-800">📈 +{Math.round(r.edge * 100)}%</span>
+                )}
+                {r.cote != null && <span className="text-xs text-muted">{r.cote.toFixed(1)}</span>}
+                <ScorePill score={r.score} />
+              </span>
+            </RaceLine>
+          </li>
+        ))}
+      </ul>
+      <p className="px-4 py-2 text-xs text-muted border-t border-line">
+        Classés par confiance, bonus si le cheval est aussi <b>sous-coté</b> (value). C'est la sélection à regarder en priorité.
+      </p>
+    </div>
   )
 }
 

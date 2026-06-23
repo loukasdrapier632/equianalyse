@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react'
 import {
   getProgramme, getReunion, getAnalyse, postAnalyse, getSante,
-  runBacktest, runBacktestOptimise, listReunions, BET_LINES, OPT_BET_LINES, OPT_POOL, STAKE,
+  runBacktest, runBacktestOptimise, listReunions, listBacktestFilters, COTE_BANDS, BET_LINES, OPT_BET_LINES, OPT_POOL, STAKE,
 } from '../services/platia.js'
 import { Section, Spinner, EmptyState, Badge, ErrorBanner } from '../components/ui.jsx'
 import { useApp } from '../components/AppContext.jsx'
@@ -539,23 +539,41 @@ function BacktestPanel({ optimise = false }) {
   const [err, setErr] = useState(null)
   const [reunions, setReunions] = useState(null) // liste des réunions analysées
   const [choix, setChoix] = useState('ALL')      // 'ALL' ou clé date#reunion
+  const [opts, setOpts] = useState({ hippodromes: [], months: [] }) // valeurs de filtre
+  const [hippo, setHippo] = useState('')   // '' = tous
+  const [mois, setMois] = useState('')     // '' = tous ('YYYY-MM' sinon)
+  const [bande, setBande] = useState('')   // '' = toutes cotes, sinon clé COTE_BANDS
 
   useEffect(() => {
     listReunions().then(setReunions).catch(() => setReunions([]))
+    listBacktestFilters().then(setOpts).catch(() => setOpts({ hippodromes: [], months: [] }))
   }, [])
 
   async function lancer() {
     setRunning(true); setRes(null); setErr(null); setProg({ done: 0, total: 0 })
     try {
-      const filter = choix === 'ALL' ? undefined : (() => {
+      // Combine le filtre réunion (existant) + hippodrome / mois / bande de cote.
+      const filter = {}
+      if (choix !== 'ALL') {
         const r = reunions.find((x) => x.key === choix)
-        return r ? { date: r.date, reunion: r.reunion } : undefined
-      })()
-      setRes(await run({ onProgress: setProg, filter }))
+        if (r) { filter.date = r.date; filter.reunion = r.reunion }
+      }
+      if (hippo) filter.hippodrome = hippo
+      if (mois) filter.month = mois
+      if (bande) {
+        const b = COTE_BANDS.find((x) => x.key === bande)
+        if (b) { filter.coteMin = b.min; filter.coteMax = b.max }
+      }
+      setRes(await run({ onProgress: setProg, filter: Object.keys(filter).length ? filter : undefined }))
     } catch (e) {
       setErr(e.message)
     }
     setRunning(false)
+  }
+
+  const frMonth = (m) => {
+    const [y, mo] = m.split('-')
+    return new Date(+y, +mo - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
   }
 
   const netCls = (n) => (n > 0 ? 'text-green' : n < 0 ? 'text-rose-600' : 'text-muted')
@@ -599,6 +617,29 @@ function BacktestPanel({ optimise = false }) {
           className="chip bg-gold text-ink font-semibold hover:bg-gold-deep disabled:opacity-40">
           {running ? 'Calcul…' : '▶ Lancer le test'}
         </button>
+      </div>
+
+      {/* Filtres avancés : hippodrome · mois · bande de cote du 1er choix IA */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <label className="text-sm text-muted">Filtres :</label>
+        <select value={hippo} onChange={(e) => setHippo(e.target.value)} disabled={running}
+          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm">
+          <option value="">Tous les hippodromes</option>
+          {opts.hippodromes.map((h) => <option key={h} value={h}>{h}</option>)}
+        </select>
+        <select value={mois} onChange={(e) => setMois(e.target.value)} disabled={running}
+          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm">
+          <option value="">Tous les mois</option>
+          {opts.months.map((m) => <option key={m} value={m}>{frMonth(m)}</option>)}
+        </select>
+        <div className="flex items-center gap-1">
+          <button onClick={() => setBande('')} disabled={running}
+            className={`chip text-xs ${bande === '' ? 'bg-green text-white' : 'border border-line text-muted hover:bg-page'}`}>Toutes cotes</button>
+          {COTE_BANDS.map((b) => (
+            <button key={b.key} onClick={() => setBande(b.key)} disabled={running}
+              className={`chip text-xs ${bande === b.key ? 'bg-green text-white' : 'border border-line text-muted hover:bg-page'}`}>{b.label}</button>
+          ))}
+        </div>
       </div>
 
       {reunions && !reunions.length && (

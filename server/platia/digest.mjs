@@ -31,6 +31,24 @@ const courseRef = (a) => ({
   discipline: a.discipline, famille: a.famille || 'plat', badge: a.badge,
 })
 
+// « Top 3 coups du jour » : les meilleures opportunités du récap matinal. On part
+// des coups sûrs (meilleur partant des courses bien notées) et on remonte ceux qui
+// sont AUSSI des value bets (bonus selon l'edge). PURE & testable. `coupsSurs` et
+// `values` portent { reunion, course, num, score, edge? }.
+export function pickTopCoups(coupsSurs, values, { max = 3 } = {}) {
+  const edgeByKey = new Map()
+  for (const v of values || []) edgeByKey.set(`${v.reunion}-${v.course}-${v.num}`, v.edge)
+  return (coupsSurs || [])
+    .map((c) => {
+      const edge = edgeByKey.get(`${c.reunion}-${c.course}-${c.num}`) ?? null
+      // Bonus value : jusqu'à +12 pts pour un edge marqué (~10 % d'edge -> +12).
+      const bonus = edge != null && edge > 0 ? Math.min(12, edge * 120) : 0
+      return { ...c, edge, isValue: edge != null && edge > 0, priority: Math.round((c.score + bonus) * 10) / 10 }
+    })
+    .sort((a, b) => b.priority - a.priority)
+    .slice(0, max)
+}
+
 export function buildDigest(date, { minScore = 68, minCouverture = 50, maxPicks = 12 } = {}) {
   const analyses = readAnalysesForDate(date)
 
@@ -70,6 +88,7 @@ export function buildDigest(date, { minScore = 68, minCouverture = 50, maxPicks 
     nbCourses: analyses.length,
     parFamille,
     quinte,
+    topCoups: pickTopCoups(coupsSurs, values),
     coupsSurs: coupsSurs.slice(0, maxPicks),
     valueBets: values.slice(0, maxPicks),
   }

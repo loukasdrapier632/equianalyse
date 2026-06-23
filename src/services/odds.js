@@ -98,3 +98,45 @@ export function classifyOddsTrend(hist, currentCote, now = Date.now()) {
 export function oddsTrend(pmuDate, R, C, num, currentCote) {
   return classifyOddsTrend(snaps[key(pmuDate, R, C)]?.nums?.[num] || [], currentCote)
 }
+
+// === Heatmap d'évolution des cotes (« le marché qui parle ») ==================
+// Construit une grille temps-aligné à partir des séries de relevés : on prend
+// l'union des instants observés (au plus `maxCols` récents), et pour chaque
+// partant on reporte (forward-fill) sa cote connue à chaque instant. Chaque cellule
+// porte la variation RELATIVE depuis le 1er relevé du partant (deltaPct < 0 =
+// baisse = argent qui arrive). Les partants sont triés par baisse totale (le plus
+// joué en haut). Fonction PURE : `series` = [{ num, nom, hist:[{ts,cote}] }].
+export function buildHeatmap(series, { maxCols = 24 } = {}) {
+  const valid = (series || []).filter((s) => (s.hist || []).length >= 1)
+  if (valid.length < 2) return null
+  let times = [...new Set(valid.flatMap((s) => s.hist.map((h) => h.ts)))].sort((a, b) => a - b)
+  if (times.length < 2) return null
+  if (times.length > maxCols) times = times.slice(times.length - maxCols)
+
+  const rows = valid.map((s) => {
+    const hist = s.hist
+    const first = hist[0].cote
+    let i = 0
+    const cells = times.map((ts) => {
+      while (i + 1 < hist.length && hist[i + 1].ts <= ts) i++
+      // Avant le 1er relevé du partant : pas de donnée (cellule vide).
+      const cote = hist[0].ts <= ts ? hist[i].cote : null
+      if (cote == null || first == null) return { cote, deltaPct: null }
+      return { cote, deltaPct: (cote - first) / first }
+    })
+    const last = cells[cells.length - 1]?.cote ?? first
+    return { num: s.num, nom: s.nom, first, last, totalDelta: first ? (last - first) / first : 0, cells }
+  })
+  // Plus grosse baisse en haut (totalDelta le plus négatif).
+  rows.sort((a, b) => a.totalDelta - b.totalDelta)
+  return { times, rows }
+}
+
+// Wrapper : assemble la heatmap d'une course depuis le cache, pour la liste de
+// partants donnée (exclut les non-partants). Renvoie null si pas assez de relevés.
+export function oddsHeatmap(pmuDate, R, C, parts) {
+  const series = (parts || [])
+    .filter((p) => !p.nonPartant)
+    .map((p) => ({ num: p.num, nom: p.nom, hist: oddsHistory(pmuDate, R, C, p.num) }))
+  return buildHeatmap(series)
+}

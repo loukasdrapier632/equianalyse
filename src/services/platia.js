@@ -217,14 +217,57 @@ export async function listReunions() {
   )
 }
 
+// Normalise un nom d'hippodrome pour comparaison robuste (accents/casse/espaces).
+const normHippo = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
+
+// Bandes de cote du 1er choix IA (favoris vs outsiders), pour filtrer le backtest.
+export const COTE_BANDS = [
+  { key: 'fav', label: 'Favoris (≤ 3)', min: 0, max: 3 },
+  { key: 'moyen', label: 'Moyenne cote (3–7)', min: 3, max: 7 },
+  { key: 'outsider', label: 'Outsiders (> 7)', min: 7, max: Infinity },
+]
+
+// Filtre PUR (testable) d'une analyse selon les critères du backtest. `filter` peut
+// contenir : { date, reunion } (réunion précise) · hippodrome · month ('YYYY-MM') ·
+// coteMin / coteMax (sur la cote du 1er choix IA). Tout critère absent est ignoré.
+export function matchFilter(a, filter) {
+  if (!filter) return true
+  if (filter.date != null && filter.reunion != null) {
+    if (a.date !== filter.date || a.reunion !== filter.reunion) return false
+  }
+  if (filter.hippodrome && normHippo(a.hippodrome) !== normHippo(filter.hippodrome)) return false
+  if (filter.month && (a.date || '').slice(0, 7) !== filter.month) return false
+  if (filter.coteMin != null || filter.coteMax != null) {
+    const c = a.picks?.[0]?.cote
+    if (c == null) return false
+    if (filter.coteMin != null && c < filter.coteMin) return false
+    if (filter.coteMax != null && c >= filter.coteMax) return false
+  }
+  return true
+}
+
+// Valeurs distinctes disponibles pour les filtres du backtest, calculées sur les
+// analyses en cache : hippodromes (triés alpha) et mois ('YYYY-MM', récent d'abord).
+export async function listBacktestFilters() {
+  const analyses = await listAnalyses()
+  const hippos = new Map() // norm -> libellé d'origine
+  const months = new Set()
+  for (const a of analyses) {
+    if (a.hippodrome) hippos.set(normHippo(a.hippodrome), a.hippodrome)
+    if (a.date) months.add(a.date.slice(0, 7))
+  }
+  return {
+    hippodromes: [...hippos.values()].sort((x, y) => x.localeCompare(y, 'fr')),
+    months: [...months].sort((x, y) => y.localeCompare(x)),
+  }
+}
+
 // Cœur du backtest : règle chaque analyse en cache via `settle`, agrège selon
-// `lineDefs`. `filter` (optionnel) restreint à une réunion : { date, reunion }.
+// `lineDefs`. `filter` (optionnel) restreint l'échantillon (cf. matchFilter).
 // Petite concurrence (le serveur throttle déjà PMU). `onProgress({done,total})`.
 async function backtestCore(settle, lineDefs, { onProgress, filter } = {}) {
   let analyses = await listAnalyses()
-  if (filter?.date != null && filter?.reunion != null) {
-    analyses = analyses.filter((a) => a.date === filter.date && a.reunion === filter.reunion)
-  }
+  analyses = analyses.filter((a) => matchFilter(a, filter))
   const total = analyses.length
   onProgress?.({ done: 0, total })
   const results = []

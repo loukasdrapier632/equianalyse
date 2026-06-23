@@ -3,9 +3,9 @@
 // direct (baisse = argent qui arrive). Suivi en direct : la baisse est mesurée
 // depuis le 1er relevé observé par l'app, pas depuis la cote du matin.
 // On ne relève que la course sélectionnée (léger pour PMU). Zéro donnée inventée.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getProgramme, flattenProgramme, getParticipants, normParticipant, lbl, disciplineLabel } from '../services/pmu.js'
-import { recordOdds, oddsTrend } from '../services/odds.js'
+import { recordOdds, oddsTrend, oddsHeatmap } from '../services/odds.js'
 import { evaluateOdds } from '../services/alerts.js'
 import { toPmuDate, hhmm, raceStatus } from '../utils/dates.js'
 import { cote as fmtCote, metres } from '../utils/format.js'
@@ -78,6 +78,53 @@ function ReunionBlock({ reunion, pmuDate, onSelect }) {
             </button>
           )
         })}
+      </div>
+    </div>
+  )
+}
+
+// Couleur d'une cellule de heatmap selon la variation relative de cote depuis le
+// 1er relevé : baisse -> vert (argent qui arrive), hausse -> rose, vide -> neutre.
+function heatColor(d) {
+  if (d == null) return 'var(--page, #f5f3ee)'
+  const x = Math.max(-0.4, Math.min(0.4, d)) / 0.4 // -1..1
+  if (x <= 0) return `rgba(22,163,74,${(0.12 + 0.62 * Math.min(1, -x)).toFixed(3)})` // vert
+  return `rgba(225,29,72,${(0.10 + 0.5 * Math.min(1, x)).toFixed(3)})` // rose
+}
+
+// Heatmap d'évolution des cotes : une ligne par partant, une colonne par relevé,
+// couleur = baisse/hausse relative. Lit l'historique réel accumulé par recordOdds.
+// `at` force le recalcul à chaque rafraîchissement. Masquée tant que < 2 relevés.
+function OddsHeatmap({ pmuDate, R, C, parts, at }) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const data = useMemo(() => oddsHeatmap(pmuDate, R, C, parts), [pmuDate, R, C, at])
+  if (!data) return null
+  return (
+    <div className="px-4 pt-3 pb-1">
+      <h3 className="heading text-sm text-green-deep mb-1">🌡️ Évolution des cotes — le marché parle</h3>
+      <p className="text-[11px] text-muted mb-2">Vert = la cote baisse (argent qui arrive) · rose = elle dérive. Chaque colonne = un relevé, du plus ancien au plus récent.</p>
+      <div className="overflow-x-auto">
+        <div className="inline-block min-w-full">
+          {data.rows.map((r) => (
+            <div key={r.num} className="flex items-center gap-1 mb-0.5">
+              <span className="num-badge shrink-0">{r.num}</span>
+              <span className="text-xs truncate w-24 sm:w-32 shrink-0">{r.nom}</span>
+              <span className="flex gap-px">
+                {r.cells.map((c, i) => (
+                  <span
+                    key={i}
+                    title={c.cote != null ? `${c.cote} (${c.deltaPct != null ? (c.deltaPct >= 0 ? '+' : '') + Math.round(c.deltaPct * 100) + '%' : '—'})` : '—'}
+                    style={{ backgroundColor: heatColor(c.deltaPct) }}
+                    className="inline-block w-2.5 h-4 rounded-[2px]"
+                  />
+                ))}
+              </span>
+              <span className="text-xs text-muted ml-1 shrink-0 tabular-nums">
+                {fmtCote(r.first)}→<b className="text-ink">{fmtCote(r.last)}</b>
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   )
@@ -222,6 +269,7 @@ function CourseDrops({ pmuDate, course, onBack }) {
                 </tbody>
               </table>
             </div>
+            <OddsHeatmap pmuDate={pmuDate} R={R} C={C} parts={rows.map((r) => r.p)} at={at} />
           </>
         )}
       </div>
