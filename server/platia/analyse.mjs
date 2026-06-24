@@ -167,7 +167,7 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       criteres.lignes = lignesReference(myCourses, p.nom, nomsDuJour)
       if (type.algo === 'handicap') {
         criteres.valeur = valeurHandicap(p.handicapValeur, gPerfs)
-        const ph = premierHandicap(gPerfs)
+        const ph = premierHandicap(gPerfs, !!fiche)
         if (ph.flag) flags.push(ph.detail || '1er handicap')
       }
     }

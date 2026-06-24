@@ -232,9 +232,12 @@ export function musiqueScore(musique) {
 }
 
 // --- Flag premier handicap -----------------------------------------------------------
-export function premierHandicap(perfsGeny) {
+export function premierHandicap(perfsGeny, genyDispo = true) {
+  // Pas de fiche Geny pour ce cheval : impossible de distinguer un vrai inédit
+  // d'une simple absence de données → on ne pose pas de flag.
+  if (!genyDispo) return { flag: false, detail: null }
   const past = (perfsGeny || []).filter(ran)
-  if (!past.length) return { flag: true, detail: 'Inédit ou historique Geny vide — premier handicap' }
+  if (!past.length) return { flag: true, detail: 'Inédit — premier handicap' }
   const dejaCouru = past.some((p) => String(p.typeCourse || '').includes('HANDICAP'))
   return dejaCouru
     ? { flag: false, detail: null }
