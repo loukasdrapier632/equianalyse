@@ -14,6 +14,7 @@ import {
 } from './criteres.mjs'
 import { fiabiliteTrot, aptitudeTrot } from './criteres-trot.mjs'
 import { experienceObstacle, fiabiliteObstacle } from './criteres-obstacle.mjs'
+import { hippoCoords, terrainMeteo } from './meteo.mjs'
 
 // Poids des critères par algo (renormalisés sur les critères présents).
 // Valeurs initiales raisonnées — à affiner sur des courses réelles.
@@ -77,6 +78,12 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
     }
   } catch { /* Geny indisponible : les critères concernés seront null */ }
 
+  // Pénétromètre officiel PMU : mesure du terrain publiée par l'hippodrome.
+  // C'est la source automatique la plus fiable (l'intitulé « Bon souple »,
+  // « PSF rapide »… se range dans nos buckets exactement comme les courses passées).
+  const penetro = course.penetrometre?.intitule ? course.penetrometre : null
+  const terrainPenetro = penetro ? terrainBucket(penetro.intitule, null) : null
+
   const fiches = new Map()
   let terrainAuto = null
   for (const p of partants) {
@@ -90,7 +97,27 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       }
     } catch { /* fiche manquante : non bloquant */ }
   }
-  const bucketCible = terrain || terrainAuto || null
+
+  // Précédence : saisie manuelle > pénétromètre PMU > terrain scrapé Geny > météo.
+  let bucketCible = terrain || terrainPenetro || terrainAuto || null
+  let terrainSource = terrain ? 'manuel' : terrainPenetro ? 'penetrometre' : terrainAuto ? 'geny' : null
+
+  // Repli « météo du jour » : uniquement si le terrain reste inconnu, sur une
+  // course de gazon française concernée par le terrain (pas le trot). Estime le
+  // going à partir des précipitations récentes ; échec silencieux → terrain inconnu.
+  let meteoInfo = null
+  if (!bucketCible && course.typePiste === 'HERBE' && reunion.pays?.code === 'FRA' && type.family !== 'trot') {
+    try {
+      const coords = await hippoCoords(reunion.hippodrome?.code, hippoLib)
+      if (coords) {
+        meteoInfo = await terrainMeteo({ ...coords, dateISO, code: reunion.hippodrome?.code })
+        if (meteoInfo?.bucket) {
+          bucketCible = meteoInfo.bucket
+          terrainSource = 'meteo'
+        }
+      }
+    } catch { /* météo indisponible : terrain reste inconnu */ }
+  }
 
   // --- 3. Fiches personnes (dédupliquées sur la course) -------------------------
   const persons = new Map()
@@ -207,7 +234,11 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
     algo: type.algo,
     badge: type.badge,
     terrain: bucketCible,
-    terrainSource: terrain ? 'manuel' : terrainAuto ? 'geny' : null,
+    terrainSource,
+    penetrometre: penetro
+      ? { intitule: penetro.intitule, valeur: penetro.valeurMesure ?? null, mesureLe: penetro.heureMesure ?? null }
+      : null,
+    meteo: meteoInfo,
     genyOk: genyParts.size > 0,
     sireError,
     poids: POIDS[type.algo],
@@ -246,7 +277,20 @@ function promptCourse(a) {
     })
     .join('\n')
 
-  return `Tu es journaliste hippique spécialiste du ${DISC_MOT[a.famille] || 'plat'} français. Course : "${a.libelle}" (${a.badge}), ${a.distance}m, ${a.hippodrome}, le ${dateFr}. Terrain : ${a.terrain || 'non encore publié'}.
+  const terrainTxt = a.terrain
+    ? `${a.terrain}${
+        a.terrainSource === 'penetrometre' && a.penetrometre
+          ? ` (pénétromètre ${a.penetrometre.valeur ?? '?'} « ${a.penetrometre.intitule} »)`
+          : a.terrainSource === 'meteo' && a.meteo
+            ? ` (${a.meteo.detail})`
+            : a.terrainSource === 'geny'
+              ? ' (annoncé Geny)'
+              : a.terrainSource === 'manuel'
+                ? ' (saisi)'
+                : ''
+      }`
+    : 'non encore publié'
+  return `Tu es journaliste hippique spécialiste du ${DISC_MOT[a.famille] || 'plat'} français. Course : "${a.libelle}" (${a.badge}), ${a.distance}m, ${a.hippodrome}, le ${dateFr}. Terrain : ${terrainTxt}.
 
 Des scores DÉTERMINISTES ont déjà été calculés à partir des données PMU et Geny (ne les recalcule pas, ne les contredis pas sans raison sourcée) :
 ${liste}
