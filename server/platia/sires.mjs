@@ -41,18 +41,21 @@ Réponds UNIQUEMENT avec un tableau JSON, un objet par étalon, format strict :
   return out
 }
 
-// Score « origines » d'un cheval pour un terrain cible, à partir des notes
-// des étalons (père ×2, père de mère ×1) — déterministe une fois le cache rempli.
-export function scoreOrigines(pere, pereMere, ratings, bucketCible) {
+// Score « origines » d'un cheval pour un terrain cible, à partir des notes des
+// géniteurs (père ×2, mère ×2, père de mère ×1) — déterministe une fois le cache
+// rempli. `ratings` fusionne les notes étalons (batchSireRatings) et poulinières
+// (batchDamRatings), indexées par nom normalisé.
+export function scoreOrigines({ pere, mere, pereMere }, ratings, bucketCible) {
   const note = (nom) => (nom ? ratings[normName(nom)] : null)
   const rPere = note(pere)
+  const rMere = note(mere)
   const rPM = note(pereMere)
-  if (!rPere && !rPM) return { score: null, detail: 'Origines non évaluées' }
+  if (!rPere && !rMere && !rPM) return { score: null, detail: 'Origines non évaluées' }
 
   const parts = []
   let tot = 0
   let totW = 0
-  for (const [r, w, label] of [[rPere, 2, `père ${pere}`], [rPM, 1, `père de mère ${pereMere}`]]) {
+  for (const [r, w, label] of [[rPere, 2, `père ${pere}`], [rMere, 2, `mère ${mere}`], [rPM, 1, `père de mère ${pereMere}`]]) {
     if (!r) continue
     const t = bucketCible && r.terrain?.[bucketCible] != null ? r.terrain[bucketCible] : moyTerrain(r.terrain)
     const fiab = (r.confiance ?? 2) / 5

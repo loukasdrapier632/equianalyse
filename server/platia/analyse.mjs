@@ -7,6 +7,7 @@ import { detectType } from './detect.mjs'
 import { normName } from './parsers.mjs'
 import { runClaude, extractJson } from './claude.mjs'
 import { batchSireRatings, scoreOrigines } from './sires.mjs'
+import { batchDamRatings } from './dams.mjs'
 import {
   formePersonne, dernieresPerfs, aptitudeTerrain, reussiteHippodrome,
   valeurHandicap, lignesReference, musiqueScore, premierHandicap,
@@ -131,17 +132,25 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
     return persons.get(k)
   }
 
-  // --- 4. Notes étalons (algo inédits uniquement, cache définitif) --------------
-  let sireRatings = {}
+  // --- 4. Notes géniteurs (algo inédits uniquement, cache définitif) ------------
+  // Étalons (père + père de mère) et poulinières (mère) sont notés séparément puis
+  // fusionnés dans une seule table indexée par nom, exploitée par scoreOrigines.
+  let origRatings = {}
   let sireError = null
   if (type.algo === 'inedits' && ia) {
-    const noms = []
+    const siresNoms = []
+    const damsNoms = []
     for (const p of partants) {
       const f = fiches.get(p.numPmu)
-      noms.push(f?.cheval?.pere || p.nomPere, f?.cheval?.pereMere || p.nomPereMere)
+      siresNoms.push(f?.cheval?.pere || p.nomPere, f?.cheval?.pereMere || p.nomPereMere)
+      damsNoms.push(f?.cheval?.mere || p.nomMere)
     }
     try {
-      sireRatings = await batchSireRatings(noms)
+      const [sireRatings, damRatings] = await Promise.all([
+        batchSireRatings(siresNoms),
+        batchDamRatings(damsNoms),
+      ])
+      origRatings = { ...sireRatings, ...damRatings }
     } catch (e) {
       sireError = String(e.message || e)
     }
@@ -183,8 +192,9 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       if ((criteres.fiabilite.fallRate ?? 0) >= 0.34) flags.push('Sujet à la chute')
     } else if (type.algo === 'inedits') {
       const pere = fiche?.cheval?.pere || p.nomPere
+      const mere = fiche?.cheval?.mere || p.nomMere
       const pereMere = fiche?.cheval?.pereMere || p.nomPereMere
-      criteres.origines = scoreOrigines(pere, pereMere, sireRatings, bucketCible)
+      criteres.origines = scoreOrigines({ pere, mere, pereMere }, origRatings, bucketCible)
       if (!p.indicateurInedit) {
         // Course d'inédits mais ce cheval a déjà couru : sa musique compte.
         criteres.musique = musiqueScore(p.musique)
