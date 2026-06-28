@@ -190,6 +190,28 @@ export async function sireDistanceStats(minRuns = 30, fam = null) {
   return { available: true, rows: data || [] }
 }
 
+// Performance des poulinières (mères) par famille de terrain, sur tout l'index PMU.
+// Via la RPC dam_terrain_stats (cf. supabase_dam_stats.sql). Renvoie des lignes
+// { mere, runs, wins, podiums, taux, terrains:{lourd|souple|bon|psf:{runs,podiums,wins}} }.
+// Vide tant que l'index n'a pas été (re-)crawlé avec mere/terrain.
+export async function damTerrainStats(minRuns = 30, fam = null) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const { data, error } = await sb.rpc('dam_terrain_stats', { min_runs: minRuns, fam })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, rows: data || [] }
+}
+
+// Aptitude distance des poulinières (mères) par tranche de distance, sur tout l'index.
+// Via la RPC dam_distance_stats (cf. supabase_dam_distance_stats.sql). Renvoie
+// { mere, runs, wins, podiums, taux, distances:{sprint|mile|inter|long|stayer:{runs,podiums,wins}} }.
+// Requiert un (re-)crawl peuplant mere, puis exécuter le SQL une fois.
+export async function damDistanceStats(minRuns = 30, fam = null) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const { data, error } = await sb.rpc('dam_distance_stats', { min_runs: minRuns, fam })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, rows: data || [] }
+}
+
 // Réussite des entraîneurs avec leurs DÉBUTANTS (premières sorties), depuis l'index.
 // Via la RPC trainer_debut_stats (cf. supabase_trainer_debut_stats.sql) : un débutant
 // = 1ʳᵉ apparition d'un cheval dans l'index, hors début de fenêtre (anti-censure).
