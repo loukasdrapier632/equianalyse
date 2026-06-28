@@ -18,6 +18,9 @@ export const getAnalyse = (date, r, c) => call(`/api/platia/analyse/${date}/${r}
 export const getSante = () => call('/api/platia/sante')
 export const listAnalyses = () => call('/api/platia/analyses').then((d) => d.analyses || [])
 export const getDigest = (date) => call(`/api/platia/digest/${date}`)
+// Tableau de bord « Bilan » : réussite par algo, ROI value bets, calibration —
+// calculé serveur sur les arrivées PMU archivées (aucun règlement côté client).
+export const getBilan = () => call('/api/platia/bilan')
 
 export const postAnalyse = (date, r, c, body = {}) =>
   call(`/api/platia/analyse/${date}/${r}/${c}`, {

@@ -26,6 +26,13 @@ export function resolveClaudeBin() {
     if (versions[0]) return (cachedBin = path.join(root, versions[0], 'claude.exe'))
   }
 
+  // 3. Installeur natif (`~/.local/bin`), emplacement par défaut hors PATH.
+  const home = process.env.USERPROFILE || process.env.HOME || ''
+  for (const name of ['claude.exe', 'claude']) {
+    const local = path.join(home, '.local', 'bin', name)
+    if (fs.existsSync(local)) return (cachedBin = local)
+  }
+
   throw new Error(
     'CLI claude introuvable. Installe Claude Code (https://claude.com/claude-code) ou définis PLATIA_CLAUDE_BIN.'
   )

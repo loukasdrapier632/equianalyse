@@ -7,7 +7,7 @@
 // fonctionnent partout. 100 % données réelles, jamais de mock.
 import { useEffect, useState } from 'react'
 import {
-  getProgramme, getReunion, getAnalyse, postAnalyse, getSante,
+  getProgramme, getReunion, getAnalyse, postAnalyse, getSante, getBilan, getDigest,
   runBacktest, runBacktestOptimise, listReunions, listBacktestFilters, COTE_BANDS, BET_LINES, OPT_BET_LINES, OPT_POOL, STAKE,
 } from '../services/platia.js'
 import { Section, Spinner, EmptyState, Badge, ErrorBanner } from '../components/ui.jsx'
@@ -21,6 +21,36 @@ const todayISO = () => new Date().toISOString().slice(0, 10)
 // Montant en euros avec décimales (les dividendes PMU tombent rarement rond).
 const eur = (n) =>
   n == null ? '—' : n.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €'
+
+// Synthèse vocale (Web Speech API) du digest « Ma Journée » : lit à voix haute
+// les coups du jour + value bets. Aucune dépendance externe ; renvoie une erreur
+// lisible si le navigateur ne supporte pas la synthèse vocale.
+async function speakDigest(date) {
+  const synth = window.speechSynthesis
+  if (!synth) throw new Error("La synthèse vocale n'est pas supportée par ce navigateur.")
+  synth.cancel()
+  const d = await getDigest(date)
+  const frDate = new Date(date + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
+  const parts = [`Ma journée du ${frDate}.`]
+  if (!d?.nbCourses) {
+    parts.push('Aucune course analysée pour ce jour.')
+  } else {
+    parts.push(`${d.nbCourses} courses analysées.`)
+    if (d.quinte) parts.push(`Quinté plus à ${d.quinte.hippodrome}, base ${d.quinte.base.map((b) => b.num).join(', ')}.`)
+    if (d.topCoups?.length) {
+      parts.push('Les coups du jour :')
+      for (const c of d.topCoups) parts.push(`Réunion ${c.reunion} course ${c.course}, le numéro ${c.num}, ${c.nom}, score ${c.score}.`)
+    }
+    if (d.valueBets?.length) {
+      parts.push('Value bets repérés :')
+      for (const v of d.valueBets.slice(0, 3)) parts.push(`Numéro ${v.num}, ${v.nom}, à la cote de ${v.cote}.`)
+    }
+  }
+  const u = new SpeechSynthesisUtterance(parts.join(' '))
+  u.lang = 'fr-FR'
+  u.rate = 1.02
+  synth.speak(u)
+}
 
 const ALGO_LABEL = {
   inedits: 'Algo inédits',
@@ -180,6 +210,20 @@ export default function PlatIA() {
             >
               📊 Récapitulatif des tests
             </button>
+            <button
+              onClick={() => setBacktest((v) => (v === 'bilan' ? null : 'bilan'))}
+              className={`chip border ${backtest === 'bilan' ? 'bg-gold text-ink border-gold' : 'border-green text-green hover:bg-green-soft'} font-semibold`}
+              title="Réussite de l'algo par discipline (top-1 / top-3), ROI des value bets et courbe de calibration, sur les arrivées PMU réelles"
+            >
+              📈 Bilan algo
+            </button>
+            <button
+              onClick={() => { speakDigest(date).catch((e) => setErreur(e.message)) }}
+              className="chip border border-green text-green hover:bg-green-soft font-semibold"
+              title="Lit à voix haute le digest « Ma Journée » de la date sélectionnée (coups du jour + value bets)"
+            >
+              🔊 Écouter Ma Journée
+            </button>
           </div>
         </div>
 
@@ -214,7 +258,9 @@ export default function PlatIA() {
 
       {backtest === 'recap'
         ? <RecapPanel key="recap" />
-        : backtest && <BacktestPanel key={backtest} optimise={backtest === 'optimise'} />}
+        : backtest === 'bilan'
+          ? <BilanPanel key="bilan" />
+          : backtest && <BacktestPanel key={backtest} optimise={backtest === 'optimise'} />}
 
       {erreur && <ErrorBanner message={erreur} />}
 
@@ -894,6 +940,148 @@ function RecapPanel() {
         )
       )}
     </Section>
+  )
+}
+
+// === Panneau « Bilan algo » =================================================
+// Réussite top-1 / top-3 PAR ALGO, ROI des value bets et courbe de calibration,
+// le tout calculé serveur sur les arrivées PMU réelles archivées. 100 % réel.
+const ALGO_SHORT = { inedits: 'Inédits', handicap: 'Handicaps', conditions: 'Conditions', trot: 'Trot', obstacle: 'Obstacle' }
+
+function BilanPanel() {
+  const [bilan, setBilan] = useState(null)
+  const [err, setErr] = useState(null)
+
+  useEffect(() => {
+    setBilan(null); setErr(null)
+    getBilan().then(setBilan).catch((e) => setErr(e.message))
+  }, [])
+
+  const netCls = (n) => (n > 0 ? 'text-green' : n < 0 ? 'text-rose-600' : 'text-muted')
+
+  return (
+    <Section title="📈 Bilan algo — performance réelle par discipline">
+      <p className="mb-3 text-xs text-muted">
+        Confronte les <b>sélections produites avant la course</b> aux arrivées PMU <b>réelles</b> archivées :
+        taux de réussite du 1er choix (top-1) et du placé top-3 <b>par algo</b>, rentabilité (ROI) des
+        <b> value bets</b> (1 € sur le gagnant, réglé au rapport réel) et <b>calibration</b> du modèle.
+        Lance d'abord le backfill des résultats en local (<code>node server/platia/results-cron.mjs</code>).
+      </p>
+
+      {err && <ErrorBanner message={err} />}
+      {!bilan && !err && <Spinner label="Calcul du bilan…" />}
+
+      {bilan && (bilan.settled === 0 ? (
+        <EmptyState icon="🕓" title="Aucune course jugée" hint={`${bilan.analysees || 0} analyse(s) en cache, mais aucun résultat PMU archivé. Lance le backfill des résultats.`} />
+      ) : (
+        <div className="space-y-5">
+          {/* Synthèse globale */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <Stat label="Courses jugées" value={bilan.settled} />
+            <Stat label="Réussite top-1" value={bilan.global.top1Rate != null ? pct(bilan.global.top1Rate) : '—'} sub={`${bilan.global.top1}/${bilan.global.courses}`} />
+            <Stat label="Réussite top-3" value={bilan.global.top3Rate != null ? pct(bilan.global.top3Rate) : '—'} sub={`${bilan.global.top3}/${bilan.global.courses}`} />
+            <Stat label="ROI value bets" value={bilan.value.global.roi != null ? pct(bilan.value.global.roi) : '—'}
+              cls={netCls(bilan.value.global.net)} sub={`${bilan.value.global.n} pari(s) · net ${eur(bilan.value.global.net)}`} />
+          </div>
+
+          {/* Réussite par algo */}
+          <div>
+            <h4 className="mb-2 text-sm font-semibold text-green-deep">Réussite par algorithme</h4>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr>
+                    <th className="th">Algo</th>
+                    <th className="th text-center">Courses</th>
+                    <th className="th text-center">Top-1 gagné</th>
+                    <th className="th text-center">Réussite top-1</th>
+                    <th className="th text-center">Réussite top-3</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bilan.algos.map((a) => (
+                    <tr key={a.algo} className="hover:bg-green-soft/40">
+                      <td className="td font-semibold">{ALGO_SHORT[a.algo] || a.algo}</td>
+                      <td className="td text-center">{a.courses}</td>
+                      <td className="td text-center">{a.top1}</td>
+                      <td className="td text-center font-semibold">{pct(a.top1Rate)}</td>
+                      <td className="td text-center">{pct(a.top3Rate)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* ROI des value bets par algo */}
+          {bilan.value.parAlgo.length > 0 && (
+            <div>
+              <h4 className="mb-2 text-sm font-semibold text-green-deep">ROI des value bets (1 € gagnant, rapport PMU réel)</h4>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr>
+                      <th className="th">Algo</th>
+                      <th className="th text-center">Paris</th>
+                      <th className="th text-center">Gagnés</th>
+                      <th className="th text-right">Net</th>
+                      <th className="th text-right">ROI</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bilan.value.parAlgo.map((v) => (
+                      <tr key={v.algo} className="hover:bg-green-soft/40">
+                        <td className="td font-semibold">{ALGO_SHORT[v.algo] || v.algo}</td>
+                        <td className="td text-center">{v.n}</td>
+                        <td className="td text-center">{v.won}</td>
+                        <td className={`td text-right font-semibold ${netCls(v.net)}`}>{eur(v.net)}</td>
+                        <td className={`td text-right ${netCls(v.net)}`}>{v.roi != null ? pct(v.roi) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Courbe de calibration */}
+          <CalibrationChart calibration={bilan.calibration} />
+
+          <p className="text-[11px] text-muted">
+            ⚠️ Bilan indicatif sur l'échantillon d'analyses dont l'arrivée PMU est connue. Le jeu comporte des risques.
+          </p>
+        </div>
+      ))}
+    </Section>
+  )
+}
+
+// Courbe de calibration : pour chaque bande de probabilité annoncée par le modèle,
+// compare la proba moyenne prédite au taux de victoire réellement observé. Un
+// modèle bien calibré aligne les deux (barres de hauteur proche).
+function CalibrationChart({ calibration }) {
+  const bins = (calibration || []).filter((b) => b.n > 0)
+  if (!bins.length) return null
+  return (
+    <div>
+      <h4 className="mb-2 text-sm font-semibold text-green-deep">Calibration du modèle</h4>
+      <p className="mb-3 text-xs text-muted">
+        Pour chaque bande de probabilité de victoire annoncée par le modèle : <span className="text-green-deep font-semibold">prédit</span> vs
+        <span className="text-gold-deep font-semibold"> réel</span>. Bien calibré = barres de hauteur voisine.
+      </p>
+      <div className="flex items-end gap-2 overflow-x-auto rounded-xl border border-line bg-page p-3" style={{ height: 160 }}>
+        {bins.map((b) => (
+          <div key={b.bande} className="flex min-w-[42px] flex-1 flex-col items-center justify-end gap-1" style={{ height: '100%' }}>
+            <div className="flex h-full w-full items-end justify-center gap-0.5">
+              <div className="w-2.5 rounded-t bg-green" style={{ height: `${Math.round((b.predit || 0) * 100)}%` }} title={`prédit ${pct(b.predit)}`} />
+              <div className="w-2.5 rounded-t bg-gold" style={{ height: `${Math.round((b.reel || 0) * 100)}%` }} title={`réel ${pct(b.reel)} (n=${b.n})`} />
+            </div>
+            <div className="text-[9px] text-muted">{b.bande}</div>
+            <div className="text-[9px] text-muted/70">n={b.n}</div>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 

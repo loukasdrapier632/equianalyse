@@ -1,0 +1,189 @@
+// Tableau de bord « Bilan » : confronte les analyses produites AVANT la course
+// (scores déterministes + sélection) aux arrivées PMU réelles archivées par
+// results.mjs, et en tire trois mesures qui rendent l'algo mesurable :
+//   1. Réussite top-1 / top-3 VENTILÉE PAR ALGO (inédits | handicap | conditions
+//      | trot | obstacle) — pour savoir quel algo marche vraiment.
+//   2. ROI des value bets (1 € sur le gagnant, réglé au rapport PMU réel).
+//   3. Courbe de calibration : quand le modèle annonce X % de chances de gagner,
+//      le cheval gagne-t-il ~X % du temps ?
+// Tout est PUR & testable (computeBilan) ; buildBilan lit seulement le disque,
+// aucun appel réseau (les résultats ont été archivés au préalable).
+import fs from 'node:fs'
+import path from 'node:path'
+import { DATA_DIR } from './cache.mjs'
+import { getResult } from './results.mjs'
+import { valueBets } from './value.mjs'
+
+const VALUE_STAKE = 1 // mise fictive par value bet (€), réglée au gagnant
+const ALGOS = ['inedits', 'handicap', 'conditions', 'trot', 'obstacle']
+
+// Probabilité modèle de chaque partant : score normalisé sur le champ (même
+// définition que value.mjs, sans l'overround du marché).
+function probasModele(partants) {
+  const ok = partants.filter((p) => p.score != null)
+  const sum = ok.reduce((s, p) => s + Math.max(1, p.score), 0) || 1
+  const m = new Map()
+  for (const p of ok) m.set(p.numPmu, Math.max(1, p.score) / sum)
+  return m
+}
+
+const emptyHit = () => ({ courses: 0, top1: 0, top3: 0 })
+const rate = (n, d) => (d ? n / d : null)
+
+// Cœur PUR : `analyses` = objets analyse complets, `resultOf(a)` -> résultat
+// archivé (ou null si non encore arrivé). Renvoie le bilan agrégé.
+export function computeBilan(analyses, resultOf) {
+  const parAlgo = {}
+  const valueParAlgo = {}
+  for (const k of ALGOS) {
+    parAlgo[k] = emptyHit()
+    valueParAlgo[k] = { n: 0, won: 0, mise: 0, gain: 0 }
+  }
+  const calibBins = Array.from({ length: 10 }, () => ({ predits: 0, reels: 0, n: 0 }))
+  let settled = 0
+
+  for (const a of analyses) {
+    const res = resultOf(a)
+    if (!res?.arrivee?.length) continue
+    const algo = a.algo
+    if (!parAlgo[algo]) { parAlgo[algo] = emptyHit(); valueParAlgo[algo] = { n: 0, won: 0, mise: 0, gain: 0 } }
+    settled++
+
+    const winner = res.arrivee[0]
+    const top3 = res.arrivee.slice(0, 3)
+    const picks = (a.partants || []).filter((p) => p.score != null)
+    const best = picks[0]
+
+    // --- Réussite top-1 / top-3 du meilleur score -------------------------------
+    if (best) {
+      const ag = parAlgo[algo]
+      ag.courses++
+      if (best.numPmu === winner) ag.top1++
+      if (top3.includes(best.numPmu)) ag.top3++
+    }
+
+    // --- Calibration : chaque partant noté, proba modèle vs victoire réelle ------
+    const probas = probasModele(a.partants || [])
+    for (const p of picks) {
+      const pm = probas.get(p.numPmu)
+      if (pm == null) continue
+      const bin = Math.min(9, Math.floor(pm * 10))
+      calibBins[bin].n++
+      calibBins[bin].predits += pm
+      if (p.numPmu === winner) calibBins[bin].reels++
+    }
+
+    // --- ROI des value bets : 1 € gagnant, réglé au rapport PMU réel -------------
+    for (const v of valueBets(a)) {
+      const vg = valueParAlgo[algo]
+      vg.n++
+      vg.mise += VALUE_STAKE
+      if (v.num === winner) {
+        vg.won++
+        const div = res.gagnant?.[winner] ?? v.cote // repli sur la cote relevée
+        vg.gain += Math.round(VALUE_STAKE * div * 100) / 100
+      }
+    }
+  }
+
+  // Mise en forme par algo (taux + libellés), uniquement les algos rencontrés.
+  const algos = Object.keys(parAlgo)
+    .filter((k) => parAlgo[k].courses > 0)
+    .map((k) => ({
+      algo: k,
+      courses: parAlgo[k].courses,
+      top1: parAlgo[k].top1,
+      top1Rate: rate(parAlgo[k].top1, parAlgo[k].courses),
+      top3: parAlgo[k].top3,
+      top3Rate: rate(parAlgo[k].top3, parAlgo[k].courses),
+    }))
+    .sort((a, b) => b.courses - a.courses)
+
+  const gTop1 = algos.reduce((s, a) => s + a.top1, 0)
+  const gTop3 = algos.reduce((s, a) => s + a.top3, 0)
+  const gCourses = algos.reduce((s, a) => s + a.courses, 0)
+
+  // Value bets : par algo (uniquement ceux avec ≥1 value bet) + global.
+  const value = Object.keys(valueParAlgo)
+    .filter((k) => valueParAlgo[k].n > 0)
+    .map((k) => {
+      const v = valueParAlgo[k]
+      return {
+        algo: k, n: v.n, won: v.won, mise: v.mise, gain: round2(v.gain),
+        net: round2(v.gain - v.mise), roi: v.mise ? (v.gain - v.mise) / v.mise : null,
+      }
+    })
+    .sort((a, b) => b.n - a.n)
+  const vMise = value.reduce((s, v) => s + v.mise, 0)
+  const vGain = value.reduce((s, v) => s + v.gain, 0)
+  const vN = value.reduce((s, v) => s + v.n, 0)
+  const vWon = value.reduce((s, v) => s + v.won, 0)
+
+  const calibration = calibBins.map((b, i) => ({
+    bande: `${i * 10}–${i * 10 + 10}%`,
+    n: b.n,
+    predit: b.n ? b.predits / b.n : null,
+    reel: b.n ? b.reels / b.n : null,
+  }))
+
+  return {
+    settled,
+    algos,
+    global: { courses: gCourses, top1: gTop1, top3: gTop3, top1Rate: rate(gTop1, gCourses), top3Rate: rate(gTop3, gCourses) },
+    value: {
+      parAlgo: value,
+      global: { n: vN, won: vWon, mise: round2(vMise), gain: round2(vGain), net: round2(vGain - vMise), roi: vMise ? (vGain - vMise) / vMise : null },
+    },
+    calibration,
+    genereLe: new Date().toISOString(),
+  }
+}
+
+const round2 = (x) => Math.round(x * 100) / 100
+
+// Lit toutes les analyses en cache sur disque (objets complets).
+export function readAllAnalyses() {
+  const dir = path.join(DATA_DIR, 'analyses')
+  let files = []
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'))
+  } catch {
+    return []
+  }
+  const out = []
+  for (const f of files) {
+    try {
+      const { val } = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))
+      if (val?.partants?.length) out.push(val)
+    } catch { /* fichier illisible : ignoré */ }
+  }
+  return out
+}
+
+// Bilan complet à partir du disque (analyses + résultats archivés). Aucun réseau.
+export function buildBilan() {
+  const analyses = readAllAnalyses()
+  return { ...computeBilan(analyses, (a) => getResult(a.date, a.reunion, a.course)), analysees: analyses.length }
+}
+
+const ALGO_FR = {
+  inedits: 'inédits', handicap: 'handicaps', conditions: 'conditions',
+  trot: 'trot', obstacle: 'obstacle',
+}
+
+// Résumé textuel court de la performance HISTORIQUE d'un algo, à injecter dans le
+// prompt Claude (boucle d'apprentissage : que Claude calibre sa confiance sur le
+// vrai taux de réussite passé). Renvoie null si l'échantillon est trop maigre
+// (< 8 courses réglées) pour être informatif. Best-effort, ne jette jamais.
+export function bilanResume(algo, minCourses = 8) {
+  try {
+    const b = buildBilan()
+    const a = (b.algos || []).find((x) => x.algo === algo)
+    if (!a || a.courses < minCourses) return null
+    const t1 = Math.round((a.top1Rate || 0) * 100)
+    const t3 = Math.round((a.top3Rate || 0) * 100)
+    return `Sur ${a.courses} courses « ${ALGO_FR[algo] || algo} » déjà jugées, le 1er choix de l'algo a gagné ${t1} % du temps et terminé dans les 3 premiers ${t3} % du temps.`
+  } catch {
+    return null
+  }
+}

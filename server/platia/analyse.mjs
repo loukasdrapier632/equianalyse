@@ -10,8 +10,9 @@ import { batchSireRatings, scoreOrigines } from './sires.mjs'
 import {
   formePersonne, dernieresPerfs, aptitudeTerrain, reussiteHippodrome,
   valeurHandicap, lignesReference, musiqueScore, premierHandicap,
-  scoreGlobal, terrainBucket,
+  scoreGlobal, terrainBucket, descenteCategorie, dynamiqueForme,
 } from './criteres.mjs'
+import { bilanResume } from './bilan.mjs'
 import { fiabiliteTrot, aptitudeTrot } from './criteres-trot.mjs'
 import { experienceObstacle, fiabiliteObstacle } from './criteres-obstacle.mjs'
 import { hippoCoords, terrainMeteo } from './meteo.mjs'
@@ -20,10 +21,10 @@ import { hippoCoords, terrainMeteo } from './meteo.mjs'
 // Valeurs initiales raisonnées — à affiner sur des courses réelles.
 const POIDS = {
   inedits: { origines: 40, entraineur: 35, jockey: 25 },
-  handicap: { dernieresPerfs: 22, valeur: 16, terrain: 14, lignes: 12, hippodrome: 9, entraineur: 12, jockey: 8, musique: 7 },
-  conditions: { dernieresPerfs: 28, lignes: 18, terrain: 14, hippodrome: 8, entraineur: 14, jockey: 10, musique: 8 },
-  trot: { dernieresPerfs: 26, musique: 12, fiabilite: 16, aptitude: 12, hippodrome: 10, entraineur: 14, jockey: 10 },
-  obstacle: { dernieresPerfs: 26, musique: 12, fiabilite: 16, experience: 12, terrain: 10, hippodrome: 8, entraineur: 10, jockey: 6 },
+  handicap: { dernieresPerfs: 22, valeur: 16, terrain: 13, lignes: 11, dynamique: 7, hippodrome: 8, entraineur: 11, jockey: 7, musique: 6 },
+  conditions: { dernieresPerfs: 26, lignes: 16, terrain: 13, descente: 9, dynamique: 7, hippodrome: 7, entraineur: 12, jockey: 9, musique: 7 },
+  trot: { dernieresPerfs: 24, musique: 11, fiabilite: 15, aptitude: 11, dynamique: 7, hippodrome: 9, entraineur: 13, jockey: 10 },
+  obstacle: { dernieresPerfs: 24, musique: 11, fiabilite: 15, experience: 11, dynamique: 7, terrain: 9, hippodrome: 7, entraineur: 9, jockey: 6 },
 }
 
 const LABELS = {
@@ -31,6 +32,7 @@ const LABELS = {
   terrain: 'Aptitude terrain', lignes: 'Lignes de référence', hippodrome: 'Hippodrome du jour',
   entraineur: 'Forme entraîneur', jockey: 'Forme jockey', musique: 'Musique',
   fiabilite: 'Fiabilité', aptitude: 'Aptitude trot', experience: 'Expérience obstacle',
+  descente: 'Descente de catégorie', dynamique: 'Dynamique de forme',
 }
 
 // Cote PMU du partant (dernier rapport direct, repli sur le rapport de référence).
@@ -86,6 +88,7 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
 
   const fiches = new Map()
   let terrainAuto = null
+  let allocAuto = null // dotation de la course du jour (Geny) : sert à la descente de catégorie
   for (const p of partants) {
     const gp = genyParts.get(normName(p.nom))
     if (!gp) continue
@@ -95,6 +98,7 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       if (!terrainAuto && fiche.courseDuJour?.terrain) {
         terrainAuto = terrainBucket(fiche.courseDuJour.terrain, null)
       }
+      if (!allocAuto && fiche.courseDuJour?.allocation) allocAuto = fiche.courseDuJour.allocation
     } catch { /* fiche manquante : non bloquant */ }
   }
 
@@ -164,6 +168,7 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       criteres.musique = musiqueScore(p.musique)
       criteres.fiabilite = fiabiliteTrot(p.musique, gPerfs)
       criteres.aptitude = aptitudeTrot(p.musique, gPerfs, course.specialite || course.discipline)
+      criteres.dynamique = dynamiqueForme(gPerfs)
       criteres.hippodrome = reussiteHippodrome(gPerfs, hippoLib)
       if ((criteres.fiabilite.disqRate ?? 0) >= 0.34) flags.push('Sujet à la faute')
     } else if (type.family === 'obstacle') {
@@ -172,6 +177,7 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       criteres.fiabilite = fiabiliteObstacle(p.musique, gPerfs)
       criteres.experience = experienceObstacle(p.musique, gPerfs)
       criteres.terrain = aptitudeTerrain(gPerfs, bucketCible)
+      criteres.dynamique = dynamiqueForme(gPerfs)
       criteres.hippodrome = reussiteHippodrome(gPerfs, hippoLib)
       if (criteres.experience.inedit) flags.push('Débute en obstacle')
       if ((criteres.fiabilite.fallRate ?? 0) >= 0.34) flags.push('Sujet à la chute')
@@ -188,6 +194,7 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       criteres.terrain = aptitudeTerrain(gPerfs, bucketCible)
       criteres.hippodrome = reussiteHippodrome(gPerfs, hippoLib)
       criteres.musique = musiqueScore(p.musique)
+      criteres.dynamique = dynamiqueForme(gPerfs)
       const myCourses = (perfsPmu?.participants || []).find(
         (x) => normName(x.nomCheval || x.nom) === normName(p.nom)
       )?.coursesCourues
@@ -196,6 +203,10 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
         criteres.valeur = valeurHandicap(p.handicapValeur, gPerfs)
         const ph = premierHandicap(gPerfs, !!fiche)
         if (ph.flag) flags.push(ph.detail || '1er handicap')
+      } else {
+        // Conditions / listed / groupe : la descente de catégorie est un signal fort.
+        criteres.descente = descenteCategorie(gPerfs, allocAuto)
+        if ((criteres.descente.ratio ?? 1) <= 0.6) flags.push('Descend de catégorie')
       }
     }
 
@@ -251,7 +262,11 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
   // --- 6. Presse + synthèse par Claude (un appel pour toute la course) ------------
   if (ia) {
     try {
-      const res = await runClaude(promptCourse(analyse), { webSearch: true })
+      // Boucle d'apprentissage : on rappelle à Claude le taux de réussite RÉEL
+      // passé de cet algo pour qu'il calibre sa confiance (null si trop peu de
+      // recul). Best-effort, ne bloque jamais l'analyse.
+      const recul = bilanResume(type.algo)
+      const res = await runClaude(promptCourse(analyse, recul), { webSearch: true })
       const parsed = extractJson(res)
       analyse.ia = {
         avis: parsed.avis || null,
@@ -266,7 +281,7 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
   return analyse
 }
 
-function promptCourse(a) {
+function promptCourse(a, recul = null) {
   const dateFr = a.date.split('-').reverse().join('/')
   const liste = a.partants
     .map((p) => {
@@ -294,6 +309,7 @@ function promptCourse(a) {
 
 Des scores DÉTERMINISTES ont déjà été calculés à partir des données PMU et Geny (ne les recalcule pas, ne les contredis pas sans raison sourcée) :
 ${liste}
+${recul ? `\nRecul historique sur la fiabilité de cet algo (pour calibrer ta confiance, ne le cite pas tel quel au lecteur) : ${recul}\n` : ''}
 
 Ton travail, en deux temps :
 1. PRESSE : fais 2 à 4 recherches web ciblées maximum sur cette course (ex: "${a.libelle} ${a.hippodrome} partants pronostic", déclarations des entraîneurs cités, "Paris-Turf" / "Equidia" / "Jour de Galop" + nom du cheval pour les favoris). Récupère : déclarations entraîneurs/jockeys, intentions de course, absences/incidents récents. Si tu ne trouves rien sur un cheval, écris null — n'invente JAMAIS une déclaration.

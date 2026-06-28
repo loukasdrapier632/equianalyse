@@ -13,6 +13,8 @@ import { analyseCourse, getAnalyse } from './analyse.mjs'
 import { resolveClaudeBin } from './claude.mjs'
 import { DATA_DIR, diskGet } from './cache.mjs'
 import { buildDigest } from './digest.mjs'
+import { buildBilan } from './bilan.mjs'
+import { getResult, settleResult } from './results.mjs'
 
 export const platiaRouter = express.Router()
 // Le serveur principal ne monte pas express.json() globalement : on le scope ici
@@ -130,6 +132,31 @@ platiaRouter.get('/digest/:date', (req, res) => {
     res.json(diskGet('digest', date) || buildDigest(date))
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) })
+  }
+})
+
+// Tableau de bord « Bilan » : réussite top-1/top-3 par algo, ROI des value bets
+// et calibration, calculés sur les arrivées PMU archivées (results.mjs). Aucun
+// appel réseau : on lit le cache disque (analyses + résultats déjà réglés).
+platiaRouter.get('/bilan', (req, res) => {
+  try {
+    res.json(buildBilan())
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) })
+  }
+})
+
+// Résultat archivé d'une course (arrivée + rapport gagnant). Le règle à la volée
+// s'il n'est pas encore en cache (utile en prod après le push des analyses).
+platiaRouter.get('/result/:date/:r/:c', async (req, res) => {
+  const { date, r, c } = req.params
+  if (!ISO.test(date)) return res.status(400).json({ error: 'date invalide' })
+  try {
+    const hit = getResult(date, Number(r), Number(c)) || (await settleResult(date, Number(r), Number(c)))
+    if (!hit) return res.status(404).json({ exists: false })
+    res.json(hit)
+  } catch (e) {
+    res.status(502).json({ error: String(e.message || e) })
   }
 })
 

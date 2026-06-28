@@ -231,6 +231,55 @@ export function musiqueScore(musique) {
   }
 }
 
+// --- Descente / montée de catégorie -------------------------------------------------
+// Compare l'allocation (dotation) de la course du jour à celle des courses
+// récentes du cheval. Source UNIQUE : Geny (allocations) côté course du jour ET
+// côté historique → comparaison cohérente, jamais de mélange d'unités. Un cheval
+// qui descend nettement de catégorie retrouve des rivaux plus faibles (favorable).
+export function descenteCategorie(perfsGeny, allocationActuelle) {
+  if (!allocationActuelle) {
+    return { score: null, detail: 'Dotation de la course du jour inconnue (Geny)' }
+  }
+  const past = (perfsGeny || []).filter(ran).map((p) => p.allocation).filter((x) => x > 0).slice(0, 5)
+  if (past.length < 2) {
+    return { score: null, detail: 'Pas assez de références de dotation pour situer la catégorie' }
+  }
+  const ref = median(past)
+  const ratio = allocationActuelle / ref
+  // ratio < 1 : course moins dotée que d'habitude = descente (favorable).
+  if (ratio <= 0.6) return mk(82, `Grosse descente de catégorie (dotation ${pctTxt(ratio)} de l'habituel)`, ratio)
+  if (ratio <= 0.85) return mk(66, `Légère descente de catégorie (${pctTxt(ratio)} de l'habituel)`, ratio)
+  if (ratio < 1.2) return mk(50, `Même niveau de catégorie qu'à l'accoutumée`, ratio)
+  if (ratio < 1.8) return mk(38, `Montée de catégorie (dotation ${pctTxt(ratio)} de l'habituel)`, ratio)
+  return mk(28, `Grosse montée de catégorie (${pctTxt(ratio)} de l'habituel)`, ratio)
+}
+const mk = (score, detail, ratio) => ({ score, detail, ratio: Math.round(ratio * 100) / 100 })
+const pctTxt = (r) => `${Math.round(r * 100)} %`
+const median = (arr) => {
+  const s = [...arr].sort((a, b) => a - b)
+  const m = Math.floor(s.length / 2)
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
+}
+
+// --- Dynamique de forme : le cheval progresse-t-il ou décline-t-il ? ----------------
+// Pente des dernières performances (du plus ancien au plus récent) : on compare la
+// moyenne de points des 2 sorties les plus récentes à celle des précédentes.
+// Reconstruit honnêtement à partir des classements (pas de données de passage en
+// course chez Geny → aucun profil meneur/attentiste inventé).
+export function dynamiqueForme(perfsGeny) {
+  const past = (perfsGeny || []).filter(ran).slice(0, 5)
+  if (past.length < 3) return { score: null, detail: 'Trop peu de sorties pour juger la dynamique' }
+  const pts = past.map((p) => placePoints(p.rang, p.partants)) // [récent … ancien]
+  const recents = pts.slice(0, 2)
+  const avant = pts.slice(2)
+  const moyR = recents.reduce((a, b) => a + b, 0) / recents.length
+  const moyA = avant.reduce((a, b) => a + b, 0) / avant.length
+  const delta = moyR - moyA
+  const score = clamp(50 + delta * 0.8)
+  const tendance = delta >= 12 ? 'en nette progression' : delta >= 4 ? 'en progrès' : delta <= -12 ? 'en net recul' : delta <= -4 ? 'en repli' : 'stable'
+  return { score, detail: `Forme ${tendance} sur ses ${past.length} dernières sorties`, delta: Math.round(delta) }
+}
+
 // --- Flag premier handicap -----------------------------------------------------------
 export function premierHandicap(perfsGeny, genyDispo = true) {
   // Pas de fiche Geny pour ce cheval : impossible de distinguer un vrai inédit

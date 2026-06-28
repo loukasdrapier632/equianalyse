@@ -376,5 +376,341 @@
   "confiance": 3,
   "resume": "Étalon allemand décédé (by Dashing Blade, 12 group winners dont Isfahan et Palmas, Derby et Oaks allemands), production orientée terrains souples à lourds, profil classique tardif.",
   "evalueLe": "2026-06-19"
+ },
+ "GREATEST HONOUR": {
+  "nom": "GREATEST HONOUR",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1600-2000m",
+  "precocite": 3,
+  "confiance": 1,
+  "resume": "Fils de Tapit entré en stud en 2022 (Spendthrift), premier crop en course en 2025 seulement : trop peu de recul pour toute évaluation, notes neutres par défaut.",
+  "evalueLe": "2026-06-24"
+ },
+ "WARRIOR S REWARD": {
+  "nom": "WARRIOR S REWARD",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1400-1800m",
+  "precocite": 3,
+  "confiance": 2,
+  "resume": "Fils de Medaglia d'Oro, 31 black-type runners US (G1 Exclusivo, G3 Axelrod) : profil dirt américain sprint-mille, aptitude turf européen limitée et mal documentée.",
+  "evalueLe": "2026-06-24"
+ },
+ "GREAT NOTION": {
+  "nom": "GREAT NOTION",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1200-1600m",
+  "precocite": 4,
+  "confiance": 2,
+  "resume": "8 fois leader des étalons du Maryland par Elusive Quality, 46 black-type winners précoces sur dirt US ; production abondante mais sans présence documentée en Europe.",
+  "evalueLe": "2026-06-24"
+ },
+ "CURLIN": {
+  "nom": "CURLIN",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 4
+  },
+  "distance": "1800-2400m",
+  "precocite": 3,
+  "confiance": 4,
+  "resume": "Grand sire américain (Malathaat, Journalism, Cody's Wish, Good Magic) dominant les distances classiques sur dirt ; seulement 13 % de gains sur turf et représentation très limitée en Europe (7 coureurs en GB).",
+  "evalueLe": "2026-06-24"
+ },
+ "CHANCE IT": {
+  "nom": "CHANCE IT",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1200-1600m",
+  "precocite": 3,
+  "confiance": 1,
+  "resume": "Premier crop 2025, données quasi inexistantes ; vainqueur de l'In Reality Stakes G3 à Gulfstream, pedigree orienté vitesse (Into Mischief / Harlan's Holiday).",
+  "evalueLe": "2026-06-24"
+ },
+ "OVERANALYZE": {
+  "nom": "OVERANALYZE",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1600-2000m",
+  "precocite": 3,
+  "confiance": 2,
+  "resume": "Fils de Tapit vainqueur du Remsen G2 à 2 ans, resté un étalon très confidentiel aux États-Unis avec un bilan de production modeste et aucune présence connue en Europe.",
+  "evalueLe": "2026-06-24"
+ },
+ "MO TOWN": {
+  "nom": "MO TOWN",
+  "terrain": {
+   "bon": 3,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1800-2400m",
+  "precocite": 3,
+  "confiance": 2,
+  "resume": "Fils d'Uncle Mo, vainqueur du G1 Hollywood Derby sur turf (1900m) : produits montrant une certaine aptitude gazon et stamina (8 stakes winners en 2025), mais production encore limitée (Coolmore Ashford, $5 000).",
+  "evalueLe": "2026-06-24"
+ },
+ "PIONEEROF THE NILE": {
+  "nom": "PIONEEROF THE NILE",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1800-2400m",
+  "precocite": 3,
+  "confiance": 4,
+  "resume": "Père d'American Pharoah (Triple Crown 2015), décédé en 2019 ; 56 stakes winners bien documentés (843 foals), produits classiques et endurants sur dirt US, présence marginale sur turf européen.",
+  "evalueLe": "2026-06-24"
+ },
+ "FORTUNE TICKET": {
+  "nom": "FORTUNE TICKET",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1400-1800m",
+  "precocite": 3,
+  "confiance": 1,
+  "resume": "Fils de Candy Ride (ARG) – Quiet Giant par Giant's Causeway, en stud depuis 2022 ; premiers produits en course depuis 2024, effectif trop réduit pour toute conclusion fiable.",
+  "evalueLe": "2026-06-24"
+ },
+ "HENRYTHENAVIGATOR": {
+  "nom": "HENRYTHENAVIGATOR",
+  "terrain": {
+   "bon": 4,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1400-1800m",
+  "precocite": 4,
+  "confiance": 3,
+  "resume": "Fils de Kingmambo (double classique européen) : première crop remarquable avec deux G1 turf à 2 ans (George Vancouver – BC Juvenile Turf, Pedro the Great – Phoenix Stakes), mais production globale décevante sur la durée (2,1 % stakes winners).",
+  "evalueLe": "2026-06-24"
+ },
+ "ROBYN DANCER": {
+  "nom": "ROBYN DANCER",
+  "terrain": {
+   "bon": 2,
+   "souple": 2,
+   "lourd": 2,
+   "psf": 2
+  },
+  "distance": "1400-2000m",
+  "precocite": 2,
+  "confiance": 0,
+  "resume": "Étalon obscur né en 1987 (Crafty Prospector × Double Dancer), coureur US de 1989–1991 : aucune donnée fiable trouvée sur sa production en tant que père ou père de mère.",
+  "evalueLe": "2026-06-24"
+ },
+ "MENDELSSOHN": {
+  "nom": "MENDELSSOHN",
+  "terrain": {
+   "bon": 4,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1400-2000m",
+  "precocite": 4,
+  "confiance": 3,
+  "resume": "Fils de Scat Daddy, produit des mi-coureurs précoces appréciant les terrains secs à bons, données encore limitées (premiers produits 2022-2023)",
+  "evalueLe": "2026-06-25"
+ },
+ "MEDAGLIA D ORO": {
+  "nom": "MEDAGLIA D ORO",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 4
+  },
+  "distance": "1400-2100m",
+  "precocite": 4,
+  "confiance": 5,
+  "resume": "Grand producteur américain (Rachel Alexandra, Songbird), ses produits excellent sur terrains rapides en distances classiques, très bien documenté",
+  "evalueLe": "2026-06-25"
+ },
+ "TWIRLING CANDY": {
+  "nom": "TWIRLING CANDY",
+  "terrain": {
+   "bon": 4,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1200-1800m",
+  "precocite": 4,
+  "confiance": 3,
+  "resume": "Fils de Candy Ride, produit des sprinters-milers précoces préférant les terrains secs, peu représenté en Europe",
+  "evalueLe": "2026-06-25"
+ },
+ "STREET SENSE": {
+  "nom": "STREET SENSE",
+  "terrain": {
+   "bon": 4,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1400-2100m",
+  "precocite": 3,
+  "confiance": 4,
+  "resume": "Fils de Street Cry (vainqueur Kentucky Derby), produit des types polyvalents de distances classiques préférant les bons terrains",
+  "evalueLe": "2026-06-25"
+ },
+ "RAGING BULL": {
+  "nom": "RAGING BULL",
+  "terrain": {
+   "bon": 4,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 2
+  },
+  "distance": "1200-1800m",
+  "precocite": 3,
+  "confiance": 2,
+  "resume": "Présumé fils de Hat Trick ayant couru en France, profil sprinter-miler sur bons terrains, production peu documentée",
+  "evalueLe": "2026-06-25"
+ },
+ "FACTUM": {
+  "nom": "FACTUM",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 2,
+   "psf": 2
+  },
+  "distance": "1400-2000m",
+  "precocite": 3,
+  "confiance": 1,
+  "resume": "Étalon non identifié avec certitude, données de production absentes — notes neutres par défaut",
+  "evalueLe": "2026-06-25"
+ },
+ "MORE THAN READY": {
+  "nom": "MORE THAN READY",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 4
+  },
+  "distance": "1200-1800m",
+  "precocite": 5,
+  "confiance": 5,
+  "resume": "Excellent producteur de sprinters-milers très précoces (nombreux gagnants à 2 ans), très performants sur terrains rapides et PSF",
+  "evalueLe": "2026-06-25"
+ },
+ "UNCLE CHUCK": {
+  "nom": "UNCLE CHUCK",
+  "terrain": {
+   "bon": 3,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1600-2400m",
+  "precocite": 2,
+  "confiance": 2,
+  "resume": "Fils d'A.P. Indy peu représenté en Europe, profil présumé de coureurs de distances moyennes à longues, tardifs",
+  "evalueLe": "2026-06-25"
+ },
+ "KITTEN S JOY": {
+  "nom": "KITTEN S JOY",
+  "terrain": {
+   "bon": 5,
+   "souple": 3,
+   "lourd": 1,
+   "psf": 2
+  },
+  "distance": "1600-2400m",
+  "precocite": 3,
+  "confiance": 5,
+  "resume": "Grand spécialiste du gazon américain (Oscar Performance, Hawkbill, Channel Maker), produits excellents sur bons terrains en classiques et allongées, réfractaires au lourd et au synthétique",
+  "evalueLe": "2026-06-25"
+ },
+ "WIN WIN WIN": {
+  "nom": "WIN WIN WIN",
+  "terrain": {
+   "bon": 3,
+   "souple": 2,
+   "lourd": 2,
+   "psf": 2
+  },
+  "distance": "1400-1800m",
+  "precocite": 3,
+  "confiance": 1,
+  "resume": "Étalon non documenté en production européenne, notes neutres par défaut — vérification recommandée",
+  "evalueLe": "2026-06-25"
+ },
+ "VINDICATION": {
+  "nom": "VINDICATION",
+  "terrain": {
+   "bon": 4,
+   "souple": 2,
+   "lourd": 1,
+   "psf": 3
+  },
+  "distance": "1200-1600m",
+  "precocite": 4,
+  "confiance": 2,
+  "resume": "Fils de Seattle Slew, vainqueur Breeders' Cup Juvenile 2002, produits présumés précoces et vifs sur terrains rapides, peu présent en Europe",
+  "evalueLe": "2026-06-25"
+ },
+ "VEKOMA": {
+  "nom": "VEKOMA",
+  "terrain": {
+   "bon": 4,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1200-1800m",
+  "precocite": 4,
+  "confiance": 2,
+  "resume": "Fils de Candy Ride, très récent en reproduction, premiers produits semblent orienter vers sprint-mille sur bons terrains, données encore insuffisantes",
+  "evalueLe": "2026-06-25"
+ },
+ "INCLUDE": {
+  "nom": "INCLUDE",
+  "terrain": {
+   "bon": 3,
+   "souple": 3,
+   "lourd": 2,
+   "psf": 3
+  },
+  "distance": "1600-2400m",
+  "precocite": 2,
+  "confiance": 2,
+  "resume": "Fils de Broad Brush (vainqueur Santa Anita H.), peu documenté en Europe, profil présumé de coureurs de fond polyvalents terrains",
+  "evalueLe": "2026-06-25"
  }
 }

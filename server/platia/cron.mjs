@@ -17,6 +17,8 @@ import { getProgramme } from './pmu.mjs'
 import { analyseCourse, getAnalyse } from './analyse.mjs'
 import { disciplineFamily } from './detect.mjs'
 import { writeDigest } from './digest.mjs'
+import { readAllAnalyses, buildBilan } from './bilan.mjs'
+import { settleResult } from './results.mjs'
 import { pullRemoteSubs, sendDigestPush, pushConfigured } from '../push.mjs'
 
 // --- args ---------------------------------------------------------------------
@@ -116,6 +118,25 @@ for (const day of (processedDays.length ? processedDays : [base])) {
   } catch (e) {
     console.log(`⚠️ Digest « Ma Journée » ${day} non généré : ${String(e.message || e)}`)
   }
+}
+
+// --- Règlement des résultats (arrivées PMU réelles) pour le tableau « Bilan » ----
+// Idempotent : une course déjà arrivée et archivée est resservie du disque sans
+// réseau ; seules les courses non encore arrivées tentent (en vain) un appel.
+{
+  const toutes = readAllAnalyses()
+  let regle = 0
+  for (const a of toutes) {
+    try {
+      if (await settleResult(a.date, a.reunion, a.course)) regle++
+    } catch { /* arrivée pas encore publiée : ignoré */ }
+  }
+  const b = buildBilan()
+  console.log(
+    `📈 Bilan : ${b.settled}/${toutes.length} course(s) jugée(s)` +
+    (b.global.courses ? ` — top-1 ${Math.round((b.global.top1Rate || 0) * 100)} %, top-3 ${Math.round((b.global.top3Rate || 0) * 100)} %` : '') +
+    (regle ? ` (${regle} résultat(s) confirmé(s) ce run)` : '')
+  )
 }
 
 // --- Notifications push « Top 3 du jour » (best-effort) ----------------------

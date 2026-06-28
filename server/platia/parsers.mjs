@@ -137,7 +137,11 @@ export function parseGenyCheval(html, genyCourseId) {
     if (cIdx >= 0) {
       try {
         const c = balancedJson(flight, flight.indexOf('{', cIdx))
-        courseDuJour = { terrain: c.typeEtatTerrain || null, penetrometre: c.penetrometre ?? null }
+        courseDuJour = {
+          terrain: c.typeEtatTerrain || null,
+          penetrometre: c.penetrometre ?? null,
+          allocation: c.allocations?.total ?? null,
+        }
       } catch { /* non bloquant */ }
     }
   }
