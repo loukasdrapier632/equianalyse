@@ -30,6 +30,31 @@ function probasModele(partants) {
 const emptyHit = () => ({ courses: 0, top1: 0, top3: 0 })
 const rate = (n, d) => (d ? n / d : null)
 
+// Bande de distance d'une course (bornes neutres, toutes disciplines confondues) :
+// sert à ventiler la réussite « par distance » sans étiquette de discipline (un
+// 2400 m de plat et un 2400 m de trot tombent dans la même bande, c'est voulu —
+// on mesure la distance, pas le type de course). null si la distance est absente.
+export function distanceBucket(m) {
+  if (!Number.isFinite(m)) return null
+  if (m < 1400) return '< 1400 m'
+  if (m < 1800) return '1400–1800 m'
+  if (m < 2200) return '1800–2200 m'
+  if (m < 2800) return '2200–2800 m'
+  if (m < 3500) return '2800–3500 m'
+  return '≥ 3500 m'
+}
+
+// Ventile une Map(clé -> {courses, top1, top3}) en tableau trié par volume.
+function formatDim(m) {
+  return [...m.entries()]
+    .map(([cle, h]) => ({
+      cle, courses: h.courses,
+      top1: h.top1, top1Rate: rate(h.top1, h.courses),
+      top3: h.top3, top3Rate: rate(h.top3, h.courses),
+    }))
+    .sort((a, b) => b.courses - a.courses)
+}
+
 // Cœur PUR : `analyses` = objets analyse complets, `resultOf(a)` -> résultat
 // archivé (ou null si non encore arrivé). Renvoie le bilan agrégé.
 export function computeBilan(analyses, resultOf) {
@@ -40,6 +65,19 @@ export function computeBilan(analyses, resultOf) {
     valueParAlgo[k] = { n: 0, won: 0, mise: 0, gain: 0 }
   }
   const calibBins = Array.from({ length: 10 }, () => ({ predits: 0, reels: 0, n: 0 }))
+  // Ventilations « même mécanique que par algo, autres clés » : on accumule la
+  // réussite top-1/top-3 du 1er choix par hippodrome, par bande de distance et par
+  // état du terrain — pour repérer où l'algo brille et où il s'effondre.
+  const dims = { hippodrome: new Map(), distance: new Map(), terrain: new Map() }
+  const bumpDim = (name, key, ok1, ok3) => {
+    if (key == null) return
+    const m = dims[name]
+    let h = m.get(key)
+    if (!h) { h = emptyHit(); m.set(key, h) }
+    h.courses++
+    if (ok1) h.top1++
+    if (ok3) h.top3++
+  }
   let settled = 0
 
   for (const a of analyses) {
@@ -56,10 +94,16 @@ export function computeBilan(analyses, resultOf) {
 
     // --- Réussite top-1 / top-3 du meilleur score -------------------------------
     if (best) {
+      const ok1 = best.numPmu === winner
+      const ok3 = top3.includes(best.numPmu)
       const ag = parAlgo[algo]
       ag.courses++
-      if (best.numPmu === winner) ag.top1++
-      if (top3.includes(best.numPmu)) ag.top3++
+      if (ok1) ag.top1++
+      if (ok3) ag.top3++
+      // Mêmes succès, ventilés sur trois autres axes.
+      bumpDim('hippodrome', a.hippodrome || '?', ok1, ok3)
+      bumpDim('distance', distanceBucket(a.distance), ok1, ok3)
+      bumpDim('terrain', a.terrain || 'non renseigné', ok1, ok3)
     }
 
     // --- Calibration : chaque partant noté, proba modèle vs victoire réelle ------
@@ -130,6 +174,9 @@ export function computeBilan(analyses, resultOf) {
     settled,
     algos,
     global: { courses: gCourses, top1: gTop1, top3: gTop3, top1Rate: rate(gTop1, gCourses), top3Rate: rate(gTop3, gCourses) },
+    parHippodrome: formatDim(dims.hippodrome),
+    parDistance: formatDim(dims.distance),
+    parTerrain: formatDim(dims.terrain),
     value: {
       parAlgo: value,
       global: { n: vN, won: vWon, mise: round2(vMise), gain: round2(vGain), net: round2(vGain - vMise), roi: vMise ? (vGain - vMise) / vMise : null },

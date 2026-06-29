@@ -1013,6 +1013,11 @@ function BilanPanel() {
             </div>
           </div>
 
+          {/* Ventilations : où l'algo brille / s'effondre (hippodrome · distance · terrain) */}
+          <DimBreakdown title="Réussite par hippodrome" rows={bilan.parHippodrome} colLabel="Hippodrome" max={12} />
+          <DimBreakdown title="Réussite par distance" rows={bilan.parDistance} colLabel="Distance" />
+          <DimBreakdown title="Réussite par terrain" rows={bilan.parTerrain} colLabel="Terrain" />
+
           {/* ROI des value bets par algo */}
           {bilan.value.parAlgo.length > 0 && (
             <div>
@@ -1081,6 +1086,51 @@ function CalibrationChart({ calibration }) {
           </div>
         ))}
       </div>
+    </div>
+  )
+}
+
+// Ventilation de la réussite top-1 / top-3 sur un axe (hippodrome, distance,
+// terrain) : même lecture que le tableau par algo, autres clés. On masque les
+// lignes à une seule course (bruit) et on limite l'affichage aux plus fournies.
+function DimBreakdown({ title, rows, colLabel, min = 2, max = Infinity }) {
+  const shown = (rows || []).filter((r) => r.courses >= min).slice(0, max)
+  if (!shown.length) return null
+  const masquees = (rows || []).length - shown.length
+  // Surligne en vert/rouge les écarts nets de réussite top-1 par rapport au hasard.
+  const rateCls = (r) => (r == null ? 'text-muted' : r >= 0.34 ? 'text-green font-semibold' : r <= 0.12 ? 'text-rose-600' : 'text-ink')
+  return (
+    <div>
+      <h4 className="mb-2 text-sm font-semibold text-green-deep">{title}</h4>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className="th">{colLabel}</th>
+              <th className="th text-center">Courses</th>
+              <th className="th text-center">Top-1</th>
+              <th className="th text-center">Réussite top-1</th>
+              <th className="th text-center">Réussite top-3</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.cle} className="hover:bg-green-soft/40">
+                <td className="td font-semibold">{r.cle}</td>
+                <td className="td text-center">{r.courses}</td>
+                <td className="td text-center">{r.top1}</td>
+                <td className={`td text-center ${rateCls(r.top1Rate)}`}>{pct(r.top1Rate)}</td>
+                <td className="td text-center">{pct(r.top3Rate)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {masquees > 0 && (
+        <p className="mt-1 text-[11px] text-muted">
+          + {masquees} ligne(s) masquée(s){Number.isFinite(max) ? ` (faible volume ou au-delà des ${max} premières)` : ' (faible volume)'}.
+        </p>
+      )}
     </div>
   )
 }

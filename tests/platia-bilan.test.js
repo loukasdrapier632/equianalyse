@@ -49,6 +49,7 @@ describe('computeBilan', () => {
   // Handicap : 4 partants, top score (n°1) gagne ; n°1 est aussi un value bet.
   const handi = {
     date: '2026-06-21', reunion: 1, course: 1, algo: 'handicap',
+    hippodrome: 'Deauville', distance: 2400, terrain: 'bon',
     partants: [
       { numPmu: 1, score: 60, cote: 5 },
       { numPmu: 2, score: 40, cote: 2 },
@@ -59,6 +60,7 @@ describe('computeBilan', () => {
   // Conditions : top score (n°5) finit 3e (placé mais pas gagnant).
   const cond = {
     date: '2026-06-21', reunion: 1, course: 2, algo: 'conditions',
+    hippodrome: 'Deauville', distance: 1600, terrain: 'souple',
     partants: [
       { numPmu: 5, score: 70, cote: 2 },
       { numPmu: 6, score: 50, cote: 3 },
@@ -89,6 +91,22 @@ describe('computeBilan', () => {
     expect(b.value.global.n).toBeGreaterThanOrEqual(1)
     expect(b.value.global.gain).toBeGreaterThanOrEqual(6)
     expect(b.value.global.roi).toBeGreaterThan(0)
+  })
+  it('ventile la réussite par hippodrome (mêmes succès, autre clé)', () => {
+    // Les deux courses sont à Deauville : 1 top-1 (handi) et 2 top-3 sur 2 courses.
+    expect(b.parHippodrome).toEqual([
+      { cle: 'Deauville', courses: 2, top1: 1, top1Rate: 0.5, top3: 2, top3Rate: 1 },
+    ])
+  })
+  it('ventile la réussite par bande de distance', () => {
+    const d2400 = b.parDistance.find((x) => x.cle === '2200–2800 m')
+    const d1600 = b.parDistance.find((x) => x.cle === '1400–1800 m')
+    expect(d2400).toMatchObject({ courses: 1, top1: 1, top3: 1 }) // handi gagne
+    expect(d1600).toMatchObject({ courses: 1, top1: 0, top3: 1 }) // cond placé seul
+  })
+  it('ventile la réussite par terrain', () => {
+    expect(b.parTerrain.find((x) => x.cle === 'bon')).toMatchObject({ top1: 1, top3: 1 })
+    expect(b.parTerrain.find((x) => x.cle === 'souple')).toMatchObject({ top1: 0, top3: 1 })
   })
   it('produit 10 bandes de calibration', () => {
     expect(b.calibration).toHaveLength(10)
