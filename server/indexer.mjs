@@ -7,7 +7,10 @@
 // Usage :
 //   node server/indexer.mjs --dry-run --days 3        # valide l'extraction, n'écrit rien
 //   node server/indexer.mjs --days 365                # backfill 1 an dans Supabase
+//   node server/indexer.mjs --days 365 --skip 53      # reprise : saute les 53 jours les plus récents
 //   node server/indexer.mjs                           # défaut : 365 jours
+// L'upsert étant idempotent, --skip ne sert qu'à GAGNER DU TEMPS sur une reprise
+// (les jours déjà crawlés ne sont pas re-téléchargés) ; l'omettre reste correct.
 // Variables d'env requises pour l'écriture (dans .env, JAMAIS commitées) :
 //   SUPABASE_URL, SUPABASE_SERVICE_KEY   (clé service_role, écriture serveur)
 import { createClient } from '@supabase/supabase-js'
@@ -23,6 +26,7 @@ const has = (f) => args.includes(f)
 const val = (f, d) => { const i = args.indexOf(f); return i >= 0 && args[i + 1] ? args[i + 1] : d }
 const DRY = has('--dry-run')
 const DAYS = parseInt(val('--days', '365'), 10)
+const SKIP = parseInt(val('--skip', '0'), 10) // reprise : nombre de jours récents à sauter
 
 // --- helpers ------------------------------------------------------------------
 const lbl = (x) => (x == null ? '' : typeof x === 'string' ? x : x.libelleCourt || x.libelle || x.libelleLong || x.code || '')
@@ -95,11 +99,11 @@ if (!DRY && !sb) {
 }
 
 const today = new Date()
-console.log(`Indexeur PMU — ${DRY ? 'DRY-RUN (aucune écriture)' : 'écriture Supabase'} — ${DAYS} jour(s)`)
+console.log(`Indexeur PMU — ${DRY ? 'DRY-RUN (aucune écriture)' : 'écriture Supabase'} — ${DAYS} jour(s)${SKIP ? ` (reprise : ${SKIP} jours récents sautés)` : ''}`)
 let totalRows = 0, totalDays = 0
 const sample = {}
 
-for (let i = 0; i < DAYS; i++) {
+for (let i = SKIP; i < DAYS; i++) {
   const d = new Date(today); d.setDate(today.getDate() - i)
   const rows = await rowsForDate(d)
   if (!rows.length) continue
