@@ -8,6 +8,7 @@ import { normName } from './parsers.mjs'
 import { runClaude, extractJson } from './claude.mjs'
 import { batchSireRatings, scoreOrigines } from './sires.mjs'
 import { batchDamRatings } from './dams.mjs'
+import { batchNickRatings, nickKey } from './nicks.mjs'
 import {
   formePersonne, dernieresPerfs, aptitudeTerrain, reussiteHippodrome,
   valeurHandicap, lignesReference, musiqueScore, premierHandicap,
@@ -136,21 +137,28 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
   // Étalons (père + père de mère) et poulinières (mère) sont notés séparément puis
   // fusionnés dans une seule table indexée par nom, exploitée par scoreOrigines.
   let origRatings = {}
+  let nickRatings = {}
   let sireError = null
   if (type.algo === 'inedits' && ia) {
     const siresNoms = []
     const damsNoms = []
+    const nickPairs = []
     for (const p of partants) {
       const f = fiches.get(p.numPmu)
-      siresNoms.push(f?.cheval?.pere || p.nomPere, f?.cheval?.pereMere || p.nomPereMere)
+      const pere = f?.cheval?.pere || p.nomPere
+      const pereMere = f?.cheval?.pereMere || p.nomPereMere
+      siresNoms.push(pere, pereMere)
       damsNoms.push(f?.cheval?.mere || p.nomMere)
+      nickPairs.push({ sire: pere, damsire: pereMere })
     }
     try {
-      const [sireRatings, damRatings] = await Promise.all([
+      const [sireRatings, damRatings, nicks] = await Promise.all([
         batchSireRatings(siresNoms),
         batchDamRatings(damsNoms),
+        batchNickRatings(nickPairs),
       ])
       origRatings = { ...sireRatings, ...damRatings }
+      nickRatings = nicks
     } catch (e) {
       sireError = String(e.message || e)
     }
@@ -194,7 +202,8 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       const pere = fiche?.cheval?.pere || p.nomPere
       const mere = fiche?.cheval?.mere || p.nomMere
       const pereMere = fiche?.cheval?.pereMere || p.nomPereMere
-      criteres.origines = scoreOrigines({ pere, mere, pereMere }, origRatings, bucketCible)
+      const nick = nickRatings[nickKey(pere, pereMere)] || null
+      criteres.origines = scoreOrigines({ pere, mere, pereMere }, origRatings, bucketCible, nick)
       if (!p.indicateurInedit) {
         // Course d'inédits mais ce cheval a déjà couru : sa musique compte.
         criteres.musique = musiqueScore(p.musique)

@@ -1,0 +1,59 @@
+import { describe, it, expect } from 'vitest'
+import { nickKey } from '../server/platia/nicks.mjs'
+import { scoreOrigines } from '../server/platia/sires.mjs'
+
+describe('nickKey', () => {
+  it('compose une clé normalisée père|père de mère', () => {
+    expect(nickKey('Galileo', 'Danehill')).toBe('GALILEO|DANEHILL')
+  })
+  it('normalise accents et casse de façon stable', () => {
+    expect(nickKey('Le Havre', 'Anabaa')).toBe(nickKey('LE HAVRE', 'anabaa'))
+  })
+  it('renvoie null si un géniteur manque (croisement impossible)', () => {
+    expect(nickKey('Galileo', null)).toBeNull()
+    expect(nickKey('', 'Danehill')).toBeNull()
+    expect(nickKey(null, null)).toBeNull()
+  })
+})
+
+describe('scoreOrigines — croisement (nicking)', () => {
+  const terrain = { bon: 4, souple: 4, lourd: 4, psf: 4 }
+  const pere = { terrain, confiance: 5, resume: 'bon père' }
+  const mere = { terrain, confiance: 5, resume: 'bonne mère' }
+  const ratings = { GALILEO: pere, ROSE: mere }
+
+  it('reste rétrocompatible : sans nick, score inchangé', () => {
+    const a = scoreOrigines({ pere: 'Galileo', mere: 'Rose', pereMere: null }, ratings, 'bon')
+    const b = scoreOrigines({ pere: 'Galileo', mere: 'Rose', pereMere: null }, ratings, 'bon', null)
+    expect(a.score).toBe(b.score)
+    expect(a.score).toBeGreaterThan(0)
+  })
+
+  it('un bon croisement tire le score vers le haut', () => {
+    const sansNick = scoreOrigines({ pere: 'Galileo', mere: 'Rose', pereMere: 'Danehill' }, ratings, 'bon')
+    const nick = { terrain: { bon: 5, souple: 5, lourd: 5, psf: 5 }, confiance: 5, resume: 'nick réputé' }
+    const avecNick = scoreOrigines({ pere: 'Galileo', mere: 'Rose', pereMere: 'Danehill' }, ratings, 'bon', nick)
+    expect(avecNick.score).toBeGreaterThan(sansNick.score)
+    expect(avecNick.detail).toContain('croisement Galileo × Danehill')
+  })
+
+  it('un mauvais croisement tire le score vers le bas', () => {
+    const sansNick = scoreOrigines({ pere: 'Galileo', mere: 'Rose', pereMere: 'Danehill' }, ratings, 'bon')
+    const nick = { terrain: { bon: 0, souple: 0, lourd: 0, psf: 0 }, confiance: 5, resume: 'croisement raté' }
+    const avecNick = scoreOrigines({ pere: 'Galileo', mere: 'Rose', pereMere: 'Danehill' }, ratings, 'bon', nick)
+    expect(avecNick.score).toBeLessThan(sansNick.score)
+  })
+
+  it('le nick seul (géniteurs non notés) produit tout de même un score', () => {
+    const nick = { terrain, confiance: 4, resume: 'nick connu' }
+    const res = scoreOrigines({ pere: 'Inconnu', mere: 'Inconnue', pereMere: 'Inconnu2' }, {}, 'bon', nick)
+    expect(res.score).not.toBeNull()
+    expect(res.detail).toContain('croisement')
+  })
+
+  it('un nick de confiance nulle pèse peu (proche du neutre 50)', () => {
+    const nick = { terrain: { bon: 5, souple: 5, lourd: 5, psf: 5 }, confiance: 0, resume: 'obscur' }
+    const res = scoreOrigines({ pere: 'Inconnu', mere: 'Inconnue', pereMere: 'Inconnu2' }, {}, 'bon', nick)
+    expect(res.score).toBe(50)
+  })
+})
