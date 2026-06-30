@@ -10,9 +10,10 @@
 // aucun appel réseau (les résultats ont été archivés au préalable).
 import fs from 'node:fs'
 import path from 'node:path'
-import { DATA_DIR } from './cache.mjs'
+import { DATA_DIR, docGet } from './cache.mjs'
 import { getResult } from './results.mjs'
 import { valueBets } from './value.mjs'
+import { nickKey } from './nicks.mjs'
 
 const VALUE_STAKE = 1 // mise fictive par value bet (€), réglée au gagnant
 const ALGOS = ['inedits', 'handicap', 'conditions', 'trot', 'obstacle']
@@ -186,6 +187,72 @@ export function computeBilan(analyses, resultOf) {
   }
 }
 
+// === Pertinence du nicking ==================================================
+// L'indice de croisement (note 0-5 du couple père × père de mère) prédit-il
+// vraiment la performance, ou n'est-il que cosmétique ? Pour chaque partant d'une
+// course jugée dont le croisement a été noté, on confronte la note du nick à son
+// résultat réel (gagnant / top-3 / rang d'arrivée), puis on mesure la corrélation
+// note ↔ victoire. `nickOf(pere, pereMere)` → note 0-5 (ou null si non évalué).
+// FONCTION PURE.
+export function computeNicking(analyses, resultOf, nickOf) {
+  const byNote = new Map() // note -> { note, n, gagnants, top3, rangSum, rangN }
+  // Accumulateurs pour la corrélation de Pearson note (0-5) ↔ victoire (0/1).
+  let n = 0, sN = 0, sW = 0, sNN = 0, sWW = 0, sNW = 0
+  for (const a of analyses) {
+    const res = resultOf(a)
+    if (!res?.arrivee?.length) continue
+    const winner = res.arrivee[0]
+    const top3 = res.arrivee.slice(0, 3)
+    for (const p of a.partants || []) {
+      const note = nickOf(p.pere, p.pereMere)
+      if (note == null) continue
+      const won = p.numPmu === winner ? 1 : 0
+      const place = top3.includes(p.numPmu) ? 1 : 0
+      let b = byNote.get(note)
+      if (!b) { b = { note, n: 0, gagnants: 0, top3: 0, rangSum: 0, rangN: 0 }; byNote.set(note, b) }
+      b.n++; b.gagnants += won; b.top3 += place
+      const rang = res.arrivee.indexOf(p.numPmu)
+      if (rang >= 0) { b.rangSum += rang + 1; b.rangN++ }
+      n++; sN += note; sW += won; sNN += note * note; sWW += won * won; sNW += note * won
+    }
+  }
+  const bins = [...byNote.values()]
+    .map((b) => ({
+      note: b.note, n: b.n,
+      gagnants: b.gagnants, winRate: rate(b.gagnants, b.n),
+      top3: b.top3, top3Rate: rate(b.top3, b.n),
+      rangMoyen: b.rangN ? Math.round((b.rangSum / b.rangN) * 10) / 10 : null,
+    }))
+    .sort((a, b) => a.note - b.note)
+
+  // Pearson r ∈ [-1, 1] : > 0 = un nick élevé va de pair avec la victoire.
+  // null si la variance d'un des deux axes est nulle (tous mêmes notes / 0 gagnant).
+  let correlation = null
+  const den = Math.sqrt((n * sNN - sN * sN) * (n * sWW - sW * sW))
+  if (den > 0) correlation = Math.round(((n * sNW - sN * sW) / den) * 1000) / 1000
+
+  // Résumé « nick fort (≥4) vs faible (≤2) » : l'écart de réussite est l'info clé.
+  const agg = (pred) => {
+    const sel = bins.filter((x) => pred(x.note))
+    const N = sel.reduce((s, x) => s + x.n, 0)
+    const W = sel.reduce((s, x) => s + x.gagnants, 0)
+    const T = sel.reduce((s, x) => s + x.top3, 0)
+    return { n: N, gagnants: W, winRate: rate(W, N), top3Rate: rate(T, N) }
+  }
+  return { n, bins, correlation, fort: agg((v) => v >= 4), faible: agg((v) => v <= 2) }
+}
+
+// Construit le résolveur de note de nick à partir du cache permanent nicks.json :
+// (père, père de mère) -> note 0-5 du croisement, ou null si jamais évalué.
+export function buildNickOf() {
+  const store = docGet('nicks.json', {})
+  return (pere, pereMere) => {
+    const k = nickKey(pere, pereMere)
+    const r = k ? store[k] : null
+    return r && typeof r.note === 'number' ? r.note : null
+  }
+}
+
 const round2 = (x) => Math.round(x * 100) / 100
 
 // Lit toutes les analyses en cache sur disque (objets complets).
@@ -210,7 +277,12 @@ export function readAllAnalyses() {
 // Bilan complet à partir du disque (analyses + résultats archivés). Aucun réseau.
 export function buildBilan() {
   const analyses = readAllAnalyses()
-  return { ...computeBilan(analyses, (a) => getResult(a.date, a.reunion, a.course)), analysees: analyses.length }
+  const resultOf = (a) => getResult(a.date, a.reunion, a.course)
+  return {
+    ...computeBilan(analyses, resultOf),
+    nicking: computeNicking(analyses, resultOf, buildNickOf()),
+    analysees: analyses.length,
+  }
 }
 
 const ALGO_FR = {

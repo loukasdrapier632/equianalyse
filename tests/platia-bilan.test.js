@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parseArrivee, gagnantRapports, buildResult } from '../server/platia/results.mjs'
-import { computeBilan } from '../server/platia/bilan.mjs'
+import { computeBilan, computeNicking } from '../server/platia/bilan.mjs'
 import { kellyFraction, valueBets } from '../server/platia/value.mjs'
 import { descenteCategorie, dynamiqueForme } from '../server/platia/criteres.mjs'
 
@@ -117,6 +117,54 @@ describe('computeBilan', () => {
     const b2 = computeBilan([handi, cond], () => null)
     expect(b2.settled).toBe(0)
     expect(b2.algos).toHaveLength(0)
+  })
+})
+
+// === bilan.mjs : computeNicking =============================================
+describe('computeNicking', () => {
+  // Deux courses d'inédits. Le croisement fort (Galileo × Danehill, note 5) gagne
+  // les deux ; le croisement faible (Kendar × Zorro, note 1) ne place jamais.
+  const a1 = {
+    date: '2026-06-21', reunion: 1, course: 1,
+    partants: [
+      { numPmu: 1, pere: 'Galileo', pereMere: 'Danehill' },
+      { numPmu: 2, pere: 'Kendar', pereMere: 'Zorro' },
+    ],
+  }
+  const a2 = {
+    date: '2026-06-21', reunion: 1, course: 2,
+    partants: [
+      { numPmu: 3, pere: 'Galileo', pereMere: 'Danehill' },
+      { numPmu: 4, pere: 'Kendar', pereMere: 'Zorro' },
+    ],
+  }
+  const results = {
+    '2026-06-21_1_1': { arrivee: [1, 2] },
+    '2026-06-21_1_2': { arrivee: [3, 4] },
+  }
+  const resultOf = (a) => results[`${a.date}_${a.reunion}_${a.course}`]
+  const nickOf = (pere) => (pere === 'Galileo' ? 5 : pere === 'Kendar' ? 1 : null)
+  const r = computeNicking([a1, a2], resultOf, nickOf)
+
+  it('compte les partants au croisement noté', () => {
+    expect(r.n).toBe(4)
+  })
+  it('ventile la réussite par note de nick', () => {
+    expect(r.bins.find((x) => x.note === 5)).toMatchObject({ n: 2, gagnants: 2, winRate: 1 })
+    expect(r.bins.find((x) => x.note === 1)).toMatchObject({ n: 2, gagnants: 0, winRate: 0 })
+  })
+  it('mesure une corrélation note ↔ victoire positive quand le nick fort gagne', () => {
+    expect(r.correlation).toBeGreaterThan(0)
+  })
+  it('compare nick fort (≥4) vs faible (≤2)', () => {
+    expect(r.fort).toMatchObject({ n: 2, winRate: 1 })
+    expect(r.faible).toMatchObject({ n: 2, winRate: 0 })
+  })
+  it('ignore les partants dont le croisement n’est pas noté', () => {
+    const r2 = computeNicking([a1], resultOf, () => null)
+    expect(r2.n).toBe(0)
+    expect(r2.correlation).toBeNull()
+    expect(r2.bins).toHaveLength(0)
   })
 })
 

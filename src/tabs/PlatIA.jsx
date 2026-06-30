@@ -1049,6 +1049,9 @@ function BilanPanel() {
             </div>
           )}
 
+          {/* Pertinence du nicking : l'indice de croisement tient-il ses promesses ? */}
+          <NickingBreakdown nicking={bilan.nicking} />
+
           {/* Courbe de calibration */}
           <CalibrationChart calibration={bilan.calibration} />
 
@@ -1131,6 +1134,73 @@ function DimBreakdown({ title, rows, colLabel, min = 2, max = Infinity }) {
           + {masquees} ligne(s) masquée(s){Number.isFinite(max) ? ` (faible volume ou au-delà des ${max} premières)` : ' (faible volume)'}.
         </p>
       )}
+    </div>
+  )
+}
+
+// Pertinence du nicking : confronte la note de croisement (père × père de mère)
+// au résultat réel. Répond à « le signal est-il réel ou cosmétique ? » via la
+// corrélation note ↔ victoire + l'écart de réussite nick fort (≥4) vs faible (≤2).
+// On ne tranche le verdict qu'au-delà d'un échantillon minimal (sinon « trop tôt »).
+const NICK_MIN = 20
+
+function NickingBreakdown({ nicking }) {
+  if (!nicking || !nicking.n) return null
+  const { n, bins, correlation, fort, faible } = nicking
+  const verdict =
+    n < NICK_MIN || correlation == null
+      ? { txt: `Échantillon encore trop maigre (${n} partants notés) pour conclure.`, cls: 'text-muted' }
+      : correlation >= 0.15
+        ? { txt: 'Signal réel : un croisement bien noté va de pair avec la performance.', cls: 'text-green' }
+        : correlation <= -0.05
+          ? { txt: 'Signal à revoir : la note de croisement va à rebours du résultat.', cls: 'text-rose-600' }
+          : { txt: 'Signal pour l’instant cosmétique : peu ou pas de lien avec le résultat.', cls: 'text-amber-700' }
+  const ecart = fort.winRate != null && faible.winRate != null ? fort.winRate - faible.winRate : null
+  return (
+    <div>
+      <h4 className="mb-2 text-sm font-semibold text-green-deep">🧬 Pertinence du nicking (croisement père × père de mère)</h4>
+      <p className="mb-3 text-xs text-muted">
+        Confronte la <b>note du croisement</b> attribuée avant la course au <b>résultat réel</b> de chaque partant
+        d'inédits dont le nick a été évalué. Corrélation positive = le signal porte ; proche de 0 = cosmétique.
+      </p>
+
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Stat label="Corrélation note ↔ victoire" value={correlation != null ? correlation.toFixed(2) : '—'}
+          cls={verdict.cls} sub={`${n} partant(s) noté(s)`} />
+        <Stat label="Réussite nick fort (≥4)" value={fort.winRate != null ? pct(fort.winRate) : '—'} sub={`${fort.gagnants}/${fort.n} gagnant(s)`} />
+        <Stat label="Réussite nick faible (≤2)" value={faible.winRate != null ? pct(faible.winRate) : '—'} sub={`${faible.gagnants}/${faible.n} gagnant(s)`} />
+      </div>
+      <p className={`mb-3 text-sm font-semibold ${verdict.cls}`}>
+        {verdict.txt}
+        {ecart != null && n >= NICK_MIN && <span className="ml-1 font-normal text-muted">(écart fort − faible : {pct(ecart)})</span>}
+      </p>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className="th">Note de nick</th>
+              <th className="th text-center">Partants</th>
+              <th className="th text-center">Gagnants</th>
+              <th className="th text-center">% victoire</th>
+              <th className="th text-center">% top-3</th>
+              <th className="th text-center">Rang moyen</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bins.map((b) => (
+              <tr key={b.note} className="hover:bg-green-soft/40">
+                <td className="td font-semibold">{b.note}/5</td>
+                <td className="td text-center">{b.n}</td>
+                <td className="td text-center">{b.gagnants}</td>
+                <td className="td text-center">{pct(b.winRate)}</td>
+                <td className="td text-center">{pct(b.top3Rate)}</td>
+                <td className="td text-center">{b.rangMoyen ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
