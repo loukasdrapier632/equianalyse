@@ -534,8 +534,11 @@ function HorseDetail({ partant: p, ia, onClose, onOpenHorse }) {
       <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         {Object.entries(p.criteres).map(([id, c]) => (
           <div key={id} className="rounded-lg bg-surface p-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted">{c.label}</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                {c.label}
+                {c.parLignee && <span className="ml-1 rounded bg-gold-soft px-1 py-0.5 text-[9px] font-bold text-gold-deep normal-case" title="Estimé par le pedigree faute d'aptitude prouvée sur ce terrain">🧬 lignée</span>}
+              </span>
               <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${scoreCls(c.score)}`}>{c.score ?? 'n/c'}</span>
             </div>
             <div className="mt-1 text-xs leading-relaxed text-muted">{c.detail}</div>

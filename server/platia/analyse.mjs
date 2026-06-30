@@ -6,7 +6,7 @@ import { dayCourses, matchCourse, coursePartants, ficheCheval, statsPersonne } f
 import { detectType } from './detect.mjs'
 import { normName } from './parsers.mjs'
 import { runClaude, extractJson } from './claude.mjs'
-import { batchSireRatings, scoreOrigines } from './sires.mjs'
+import { batchSireRatings, scoreOrigines, terrainParLignee } from './sires.mjs'
 import { batchDamRatings } from './dams.mjs'
 import { batchNickRatings, nickKey } from './nicks.mjs'
 import {
@@ -164,6 +164,32 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
     }
   }
 
+  // --- 4bis. Repli pedigree pour le terrain (algos à aptitude terrain) ------------
+  // Un cheval qui DÉBUTE sur le terrain du jour n'a pas d'aptitude terrain mesurable.
+  // On charge alors les notes de ses géniteurs (cache définitif) pour estimer cette
+  // aptitude par la lignée. Borné aux SEULS débutants sur ce terrain → coût Claude
+  // maîtrisé (les chevaux déjà éprouvés sur le going ne déclenchent aucun appel).
+  if (ia && bucketCible && type.algo !== 'inedits' && type.family !== 'trot') {
+    const sires = []
+    const dams = []
+    for (const p of partants) {
+      const f = fiches.get(p.numPmu)
+      if (aptitudeTerrain(f?.performances || [], bucketCible).score != null) continue
+      const pere = f?.cheval?.pere || p.nomPere
+      const mere = f?.cheval?.mere || p.nomMere
+      const pereMere = f?.cheval?.pereMere || p.nomPereMere
+      if (pere) sires.push(pere)
+      if (pereMere) sires.push(pereMere)
+      if (mere) dams.push(mere)
+    }
+    if (sires.length || dams.length) {
+      try {
+        const [sr, dr] = await Promise.all([batchSireRatings(sires), batchDamRatings(dams)])
+        origRatings = { ...origRatings, ...sr, ...dr }
+      } catch (e) { if (!sireError) sireError = String(e.message || e) }
+    }
+  }
+
   // --- 5. Critères par partant ----------------------------------------------------
   const nomsDuJour = partants.map((p) => p.nom)
   const lignes = []
@@ -227,6 +253,27 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
         criteres.descente = descenteCategorie(gPerfs, allocAuto)
         if ((criteres.descente.ratio ?? 1) <= 0.6) flags.push('Descend de catégorie')
       }
+    }
+
+    // Repli « première fois sur le terrain » : si l'aptitude terrain est inconnue
+    // (cheval qui débute sur ce going) mais que ses origines sont notées, on estime
+    // l'aptitude par la lignée et on pose un flag honnête. Couvre handicap /
+    // conditions / obstacle (les seuls algos portant un critère « terrain »).
+    if (bucketCible && criteres.terrain && criteres.terrain.score == null && criteres.terrain.resume) {
+      const pere = fiche?.cheval?.pere || p.nomPere
+      const mere = fiche?.cheval?.mere || p.nomMere
+      const pereMere = fiche?.cheval?.pereMere || p.nomPereMere
+      const nbT = criteres.terrain.resume[bucketCible]?.courses || 0
+      const lignee = terrainParLignee({ pere, mere, pereMere }, origRatings, bucketCible)
+      if (lignee.score != null) {
+        criteres.terrain = {
+          ...criteres.terrain,
+          score: lignee.score,
+          detail: `${nbT === 0 ? `Débute sur ${bucketCible}` : `Peu couru sur ${bucketCible}`} — aptitude estimée par la lignée (${lignee.detail})`,
+          parLignee: true,
+        }
+      }
+      flags.push(nbT === 0 ? `1re fois sur ${bucketCible}` : `${nbT} sortie(s) sur ${bucketCible}`)
     }
 
     lignes.push({

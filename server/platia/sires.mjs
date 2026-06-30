@@ -75,6 +75,17 @@ export function scoreOrigines({ pere, mere, pereMere }, ratings, bucketCible, ni
   return { score: Math.round(tot / totW), detail: parts.join(' — ') }
 }
 
+// Aptitude terrain ESTIMÉE par la lignée, pour un cheval qui débute sur le terrain
+// du jour (son historique ne dit rien de son aptitude). Réutilise scoreOrigines
+// pondéré sur le terrain cible, puis escompte vers le neutre (50) : une lignée est
+// un indice plus FAIBLE qu'une aptitude prouvée en course. Renvoie { score, detail }
+// (score null si aucun géniteur n'est noté). FONCTION PURE.
+export function terrainParLignee(parents, ratings, bucketCible, escompte = 0.6) {
+  const prox = scoreOrigines(parents, ratings, bucketCible)
+  if (prox.score == null) return { score: null, detail: prox.detail }
+  return { score: Math.round(50 + (prox.score - 50) * escompte), detail: prox.detail }
+}
+
 function moyTerrain(t) {
   const vals = ['bon', 'souple', 'lourd', 'psf'].map((k) => t?.[k]).filter((v) => v != null)
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 2.5

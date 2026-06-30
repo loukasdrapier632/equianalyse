@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { nickKey } from '../server/platia/nicks.mjs'
-import { scoreOrigines } from '../server/platia/sires.mjs'
+import { scoreOrigines, terrainParLignee } from '../server/platia/sires.mjs'
 
 describe('nickKey', () => {
   it('compose une clé normalisée père|père de mère', () => {
@@ -55,5 +55,28 @@ describe('scoreOrigines — croisement (nicking)', () => {
     const nick = { terrain: { bon: 5, souple: 5, lourd: 5, psf: 5 }, confiance: 0, resume: 'obscur' }
     const res = scoreOrigines({ pere: 'Inconnu', mere: 'Inconnue', pereMere: 'Inconnu2' }, {}, 'bon', nick)
     expect(res.score).toBe(50)
+  })
+})
+
+describe('terrainParLignee — repli pedigree quand le cheval débute sur le terrain', () => {
+  const fort = { terrain: { bon: 1, souple: 3, lourd: 5, psf: 2 }, confiance: 5, resume: 'tape sur le lourd' }
+  const ratings = { GALILEO: fort }
+
+  it('estime l’aptitude par la lignée et l’escompte vers le neutre', () => {
+    const direct = scoreOrigines({ pere: 'Galileo', mere: null, pereMere: null }, ratings, 'lourd')
+    const ligne = terrainParLignee({ pere: 'Galileo', mere: null, pereMere: null }, ratings, 'lourd')
+    // L'aptitude par lignée reste DU MÊME CÔTÉ de 50 que l'origine, mais atténuée.
+    expect(ligne.score).toBeGreaterThan(50)
+    expect(ligne.score).toBeLessThan(direct.score)
+  })
+
+  it('renvoie un score nul si aucun géniteur n’est noté', () => {
+    expect(terrainParLignee({ pere: 'X', mere: 'Y', pereMere: 'Z' }, {}, 'lourd').score).toBeNull()
+  })
+
+  it('reste sous le neutre pour une lignée inadaptée au terrain', () => {
+    const faible = { terrain: { bon: 5, souple: 4, lourd: 0, psf: 3 }, confiance: 5, resume: 'fuit le lourd' }
+    const ligne = terrainParLignee({ pere: 'Galileo', mere: null, pereMere: null }, { GALILEO: faible }, 'lourd')
+    expect(ligne.score).toBeLessThan(50)
   })
 })
