@@ -15,6 +15,7 @@ import { DATA_DIR, diskGet } from './cache.mjs'
 import { buildDigest } from './digest.mjs'
 import { buildBilan } from './bilan.mjs'
 import { buildEtalons } from './etalons.mjs'
+import { lookupNickRatings } from './nicks.mjs'
 import { getResult, settleResult } from './results.mjs'
 
 export const platiaRouter = express.Router()
@@ -142,6 +143,18 @@ platiaRouter.get('/digest/:date', (req, res) => {
 platiaRouter.get('/bilan', (req, res) => {
   try {
     res.json(buildBilan())
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) })
+  }
+})
+
+// Lecture cache-only des croisements (« nicking inversé ») : pour une liste de
+// couples { sire, damsire } — typiquement les engagés d'une course à venir — renvoie
+// les notes de nick DÉJÀ évaluées, sans déclencher la moindre évaluation Claude.
+platiaRouter.post('/nicks/lookup', (req, res) => {
+  try {
+    const pairs = Array.isArray(req.body?.pairs) ? req.body.pairs : []
+    res.json({ results: lookupNickRatings(pairs) })
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) })
   }

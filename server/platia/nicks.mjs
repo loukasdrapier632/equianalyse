@@ -63,3 +63,16 @@ Réponds UNIQUEMENT avec un tableau JSON, un objet par croisement, format strict
   for (const k of wanted.keys()) out[k] = store[k] || null
   return out
 }
+
+// Lecture SEULE du cache des croisements (AUCUN appel Claude) : sert à repérer en
+// amont, dans les engagements France Galop, les chevaux dont le nick père × père de
+// mère a déjà été évalué (lors d'analyses d'inédits passées). Renvoie un tableau
+// aligné sur `pairs` : { sire, damsire, nick } où nick est la note du croisement
+// ou null si ce couple n'a encore jamais été évalué. Sûr en prod (pas de réseau).
+export function lookupNickRatings(pairs) {
+  const store = docGet(DOC, {})
+  return (pairs || []).map(({ sire, damsire }) => {
+    const k = nickKey(sire, damsire)
+    return { sire, damsire, nick: (k && store[k]) || null }
+  })
+}

@@ -25,6 +25,16 @@ export const getBilan = () => call('/api/platia/bilan')
 // archivées (ROI 1 € gagnant au rapport PMU réel). `min` = produits min. par étalon.
 export const getEtalons = (min) => call(`/api/platia/etalons${min ? `?min=${min}` : ''}`)
 
+// « Nicking inversé » : notes de croisement (père × père de mère) DÉJÀ évaluées
+// pour une liste de couples { sire, damsire } — sert à repérer en amont, dans les
+// engagements, les chevaux au croisement favorable. Lecture cache-only (pas de Claude).
+export const lookupNicks = (pairs) =>
+  call('/api/platia/nicks/lookup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pairs }),
+  })
+
 export const postAnalyse = (date, r, c, body = {}) =>
   call(`/api/platia/analyse/${date}/${r}/${c}`, {
     method: 'POST',

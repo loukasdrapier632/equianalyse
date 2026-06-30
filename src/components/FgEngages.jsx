@@ -6,8 +6,24 @@ import { useEffect, useState } from 'react'
 import { Spinner, EmptyState, Badge, ErrorBanner } from './ui.jsx'
 import { useApp } from './AppContext.jsx'
 import { fgJour, fgReunion, fgCourse, fgGroupes } from '../services/fgRaces.js'
+import { lookupNicks } from '../services/platia.js'
 
 const frDate = (iso) => { if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}` }
+
+// Clé d'un croisement côté client (alignée sur ce qu'on envoie au serveur).
+const nickKeyOf = (pere, pereMere) => `${pere}|${pereMere}`
+
+// Pastille de nicking selon la note du croisement (vert = réputé, rouge = raté).
+function NickBadge({ nick }) {
+  if (!nick || nick.note == null) return null
+  const cls = nick.note >= 4 ? 'bg-emerald-100 text-emerald-800' : nick.note <= 1 ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
+  return (
+    <span className={`ml-1 rounded px-1 py-0.5 text-[10px] font-bold ${cls}`}
+      title={nick.resume ? `${nick.resume} (croisement ${nick.note}/5${nick.distance ? `, ${nick.distance}` : ''})` : `croisement ${nick.note}/5`}>
+      🧬 {nick.note}/5
+    </span>
+  )
+}
 
 // Couleur de pastille selon le niveau de groupe (G1 le plus prestigieux).
 function catCls(c = '') {
@@ -20,9 +36,43 @@ function catCls(c = '') {
 // === Tableau des chevaux engagés ============================================
 export function FgEngagesTable({ engages }) {
   const { openHorse } = useApp()
+  // « Nicking inversé » : on récupère les notes de croisement DÉJÀ évaluées pour les
+  // engagés (lecture cache-only, aucun coût Claude) → repérage en amont des chevaux
+  // au croisement favorable, avant même la déclaration des partants.
+  const [nicks, setNicks] = useState({})
+  useEffect(() => {
+    let alive = true
+    const pairs = (engages || [])
+      .filter((e) => e.pere && e.pereMere)
+      .map((e) => ({ sire: e.pere, damsire: e.pereMere }))
+    if (!pairs.length) { setNicks({}); return }
+    lookupNicks(pairs)
+      .then((d) => {
+        if (!alive) return
+        const m = {}
+        for (const r of d.results || []) if (r.nick) m[nickKeyOf(r.sire, r.damsire)] = r.nick
+        setNicks(m)
+      })
+      .catch(() => { /* lookup best-effort : pas de badge si indisponible */ })
+    return () => { alive = false }
+  }, [engages])
+
+  const nickOf = (e) => (e.pere && e.pereMere ? nicks[nickKeyOf(e.pere, e.pereMere)] : null)
+  const favorables = (engages || []).filter((e) => { const n = nickOf(e); return n && n.note >= 4 })
+
   if (!engages?.length) return <EmptyState icon="🐎" title="Aucun engagé publié" hint="France Galop n'a pas encore d'engagés pour cette course." />
   return (
     <div className="overflow-x-auto">
+      {favorables.length > 0 && (
+        <div className="mb-2 rounded-xl border border-emerald-300 bg-emerald-50 p-2.5 text-sm text-emerald-900">
+          <span className="font-semibold">🧬 Croisement(s) réputé(s) repéré(s) :</span>{' '}
+          {favorables.map((e, i) => (
+            <span key={e.num ?? e.nom}>
+              {i > 0 ? ', ' : ''}<b>{e.nom}</b> ({e.pere} × {e.pereMere}, {nickOf(e).note}/5)
+            </span>
+          ))}
+        </div>
+      )}
       <table className="w-full text-sm">
         <thead>
           <tr>
@@ -38,8 +88,10 @@ export function FgEngagesTable({ engages }) {
           </tr>
         </thead>
         <tbody>
-          {engages.map((e, i) => (
-            <tr key={e.num ?? i} className="hover:bg-green-soft/40">
+          {engages.map((e, i) => {
+            const nick = nickOf(e)
+            return (
+            <tr key={e.num ?? i} className={`hover:bg-green-soft/40 ${nick && nick.note >= 4 ? 'bg-emerald-50/60' : ''}`}>
               <td className="td"><span className="num-badge">{e.num ?? '—'}</span></td>
               <td className="td">
                 {e.casaque
@@ -53,6 +105,7 @@ export function FgEngagesTable({ engages }) {
               <td className="td text-xs text-muted">
                 {e.pere || '?'}<span className="opacity-60"> × </span>{e.mere || '?'}
                 {e.pereMere ? <span className="opacity-60"> ({e.pereMere})</span> : null}
+                <NickBadge nick={nick} />
               </td>
               <td className="td">{e.jockey || '—'}</td>
               <td className="td">{e.entraineur || '—'}</td>
@@ -60,7 +113,8 @@ export function FgEngagesTable({ engages }) {
               <td className="td text-center">{e.corde ?? '—'}</td>
               <td className="td text-xs text-muted">{e.perfs || '—'}</td>
             </tr>
-          ))}
+            )
+          })}
         </tbody>
       </table>
     </div>
