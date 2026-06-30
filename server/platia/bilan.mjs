@@ -14,6 +14,7 @@ import { DATA_DIR, docGet } from './cache.mjs'
 import { getResult } from './results.mjs'
 import { valueBets } from './value.mjs'
 import { nickKey } from './nicks.mjs'
+import { normName } from './parsers.mjs'
 
 const VALUE_STAKE = 1 // mise fictive par value bet (€), réglée au gagnant
 const ALGOS = ['inedits', 'handicap', 'conditions', 'trot', 'obstacle']
@@ -326,6 +327,141 @@ export function buildNickFiche(key) {
   }
 }
 
+// === Fiche poulinière (mère) ================================================
+// Pendant MATERNEL de la fiche croisement : pour une poulinière donnée, liste tous
+// ses PRODUITS RÉELS déjà passés dans les analyses archivées avec leur rang
+// d'arrivée — pour confronter la souche maternelle (et sa note black-type) à ce
+// qu'elle a vraiment donné en piste. FONCTION PURE : `key` = normName(mère) ; chaque
+// partant des analyses est rattaché à cette mère via normName(p.mere).
+export function computeDamProduits(analyses, resultOf, key) {
+  const produits = []
+  for (const a of analyses) {
+    const res = resultOf(a)
+    const arrivee = res?.arrivee || []
+    for (const p of a.partants || []) {
+      if (normName(p.mere) !== key) continue
+      const idx = arrivee.indexOf(p.numPmu)
+      const rang = idx >= 0 ? idx + 1 : null
+      produits.push({
+        date: a.date, reunion: a.reunion, course: a.course,
+        hippodrome: a.hippodrome || null, libelle: a.libelle || null,
+        numPmu: p.numPmu, nom: p.nom, pere: p.pere || null, pereMere: p.pereMere || null,
+        cote: p.cote ?? null, score: p.score ?? null,
+        rang, won: rang === 1, top3: rang != null && rang <= 3, juge: rang != null,
+      })
+    }
+  }
+  // Plus récents d'abord (date puis réunion/course).
+  produits.sort((x, y) =>
+    (y.date + String(y.reunion).padStart(2, '0') + String(y.course).padStart(2, '0'))
+      .localeCompare(x.date + String(x.reunion).padStart(2, '0') + String(x.course).padStart(2, '0'))
+  )
+  const juges = produits.filter((p) => p.juge)
+  const gagnants = juges.filter((p) => p.won).length
+  const top3 = juges.filter((p) => p.top3).length
+  return {
+    produits,
+    n: produits.length,
+    juges: juges.length,
+    gagnants, top3,
+    winRate: rate(gagnants, juges.length),
+    top3Rate: rate(top3, juges.length),
+  }
+}
+
+// Fiche complète d'une poulinière à partir du disque : sa note Claude mise en cache
+// (dams.json : aptitude terrain/distance transmise, précocité, black-type de la
+// souche) + ses produits réels archivés. Renvoie null si la mère n'a NI note NI
+// produit connu (rien à montrer). Aucun réseau.
+export function buildDamFiche(nom) {
+  const key = normName(nom)
+  if (!key) return null
+  const store = docGet('dams.json', {})
+  const rating = store[key] || null
+  const analyses = readAllAnalyses()
+  const resultOf = (a) => getResult(a.date, a.reunion, a.course)
+  const stats = computeDamProduits(analyses, resultOf, key)
+  if (!rating && stats.n === 0) return null
+  return {
+    key,
+    nom: rating?.nom || nom || null,
+    rating: rating
+      ? {
+          terrain: rating.terrain || null, distance: rating.distance || null,
+          precocite: rating.precocite ?? null, blackType: rating.blackType ?? null,
+          confiance: rating.confiance ?? null, resume: rating.resume || null,
+          evalueLe: rating.evalueLe || null,
+        }
+      : null,
+    ...stats,
+  }
+}
+
+// === Black-type tracker =====================================================
+// Valide APRÈS COUP le signal génétique « souche black-type » : on suit les chevaux
+// qu'on a signalés ⭐ (souche maternelle d'élite, label posé par lineageBadge) et on
+// confronte leur palmarès RÉEL sur l'ensemble des analyses archivées. Un cheval est
+// « black-type confirmé » lorsqu'il a gagné ou placé (top-3) une course à CONDITIONS
+// (la catégorie où se gagne le black-type, par opposition aux handicaps / inédits).
+// Répond à : mes signaux génétiques produisent-ils vraiment des chevaux de course ?
+// FONCTION PURE. `limit` borne la liste (confirmés d'abord, puis meilleur rang).
+export function computeBlackType(analyses, resultOf, { limit = 60 } = {}) {
+  const horses = new Map() // normName(cheval) -> agrégat de ses sorties archivées
+  for (const a of analyses) {
+    const res = resultOf(a)
+    const arrivee = res?.arrivee || []
+    for (const p of a.partants || []) {
+      const k = normName(p.nom)
+      if (!k) continue
+      let h = horses.get(k)
+      if (!h) { h = { nom: p.nom, mere: p.mere || null, pere: p.pere || null, note: null, signale: false, sorties: [] }; horses.set(k, h) }
+      if (p.souche?.label) h.signale = true
+      const note = typeof p.souche?.note === 'number' ? p.souche.note : null
+      if (note != null && (h.note == null || note > h.note)) h.note = note
+      if (!h.mere && p.mere) h.mere = p.mere
+      if (!h.pere && p.pere) h.pere = p.pere
+      const idx = arrivee.indexOf(p.numPmu)
+      const rang = idx >= 0 ? idx + 1 : null
+      h.sorties.push({
+        date: a.date, reunion: a.reunion, course: a.course,
+        hippodrome: a.hippodrome || null, libelle: a.libelle || null, algo: a.algo,
+        rang, won: rang === 1, top3: rang != null && rang <= 3, juge: rang != null,
+        cote: p.cote ?? null,
+      })
+    }
+  }
+  // On ne suit que les chevaux effectivement signalés ⭐ souche black-type.
+  const flagged = [...horses.values()].filter((h) => h.signale)
+  let juges = 0, gagnants = 0, top3 = 0
+  for (const h of flagged) {
+    const sj = h.sorties.filter((s) => s.juge)
+    h.juges = sj.length
+    h.gagnants = sj.filter((s) => s.won).length
+    h.top3 = sj.filter((s) => s.top3).length
+    // Black-type confirmé : gagné ou placé une course à conditions.
+    h.blackTypeGagne = sj.some((s) => s.algo === 'conditions' && s.top3)
+    h.meilleurRang = sj.reduce((m, s) => (s.rang != null && (m == null || s.rang < m) ? s.rang : m), null)
+    juges += sj.length; gagnants += h.gagnants; top3 += h.top3
+    h.sorties.sort((x, y) =>
+      (y.date + String(y.reunion).padStart(2, '0') + String(y.course).padStart(2, '0'))
+        .localeCompare(x.date + String(x.reunion).padStart(2, '0') + String(x.course).padStart(2, '0'))
+    )
+  }
+  // Confirmés en black-type d'abord, puis meilleur rang obtenu, puis note de souche.
+  flagged.sort((x, y) =>
+    (y.blackTypeGagne === x.blackTypeGagne ? 0 : y.blackTypeGagne ? 1 : -1) ||
+    ((x.meilleurRang ?? 99) - (y.meilleurRang ?? 99)) ||
+    ((y.note ?? 0) - (x.note ?? 0))
+  )
+  return {
+    n: flagged.length,
+    juges, gagnants, top3,
+    winRate: rate(gagnants, juges), top3Rate: rate(top3, juges),
+    confirmes: flagged.filter((h) => h.blackTypeGagne).length,
+    chevaux: flagged.slice(0, limit),
+  }
+}
+
 // === « Ce que l'algo a raté » ===============================================
 // Diagnostic : la liste des courses jugées où le 1er choix de l'algo a MANQUÉ le
 // top-3, assortie d'une raison probable DÉDUITE DES SEULES DONNÉES ARCHIVÉES
@@ -408,6 +544,7 @@ export function buildBilan() {
   return {
     ...computeBilan(analyses, resultOf),
     nicking: computeNicking(analyses, resultOf, buildNickOf()),
+    blacktype: computeBlackType(analyses, resultOf),
     manques: computeManques(analyses, resultOf),
     analysees: analyses.length,
   }

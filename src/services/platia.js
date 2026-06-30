@@ -30,6 +30,11 @@ export const getEtalons = (min) => call(`/api/platia/etalons${min ? `?min=${min}
 export const getNickFiche = (sire, damsire) =>
   call(`/api/platia/nick?sire=${encodeURIComponent(sire)}&damsire=${encodeURIComponent(damsire)}`)
 
+// Fiche d'une poulinière (mère) : note Claude en cache (aptitude transmise +
+// black-type de la souche) + produits réels de cette mère déjà passés en analyse.
+export const getDamFiche = (nom) =>
+  call(`/api/platia/dam?nom=${encodeURIComponent(nom)}`)
+
 // « Nicking inversé » : notes de croisement (père × père de mère) DÉJÀ évaluées
 // pour une liste de couples { sire, damsire } — sert à repérer en amont, dans les
 // engagements, les chevaux au croisement favorable. Lecture cache-only (pas de Claude).

@@ -13,7 +13,7 @@ import { analyseCourse, getAnalyse } from './analyse.mjs'
 import { resolveClaudeBin } from './claude.mjs'
 import { DATA_DIR, diskGet } from './cache.mjs'
 import { buildDigest } from './digest.mjs'
-import { buildBilan, buildNickFiche } from './bilan.mjs'
+import { buildBilan, buildNickFiche, buildDamFiche } from './bilan.mjs'
 import { buildEtalons } from './etalons.mjs'
 import { lookupNickRatings, nickKey } from './nicks.mjs'
 import { getResult, settleResult } from './results.mjs'
@@ -169,6 +169,20 @@ platiaRouter.get('/nick', (req, res) => {
     const key = nickKey(req.query.sire, req.query.damsire)
     if (!key) return res.status(400).json({ error: 'sire et damsire attendus' })
     const fiche = buildNickFiche(key)
+    if (!fiche) return res.status(404).json({ exists: false })
+    res.json(fiche)
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) })
+  }
+})
+
+// Fiche d'une poulinière (« mère ») : sa note Claude mise en cache (aptitude
+// terrain/distance transmise, précocité, black-type de la souche) + la liste de ses
+// PRODUITS RÉELS déjà passés dans les analyses archivées, avec leur rang d'arrivée.
+// ?nom=… ; clé normalisée serveur. 404 si la mère n'a ni note ni produit connu.
+platiaRouter.get('/dam', (req, res) => {
+  try {
+    const fiche = buildDamFiche(req.query.nom)
     if (!fiche) return res.status(404).json({ exists: false })
     res.json(fiche)
   } catch (e) {

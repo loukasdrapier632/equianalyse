@@ -7,7 +7,7 @@
 // fonctionnent partout. 100 % données réelles, jamais de mock.
 import { useEffect, useRef, useState } from 'react'
 import {
-  getProgramme, getReunion, getAnalyse, postAnalyse, getSante, getBilan, getEtalons, getDigest, getNickFiche,
+  getProgramme, getReunion, getAnalyse, postAnalyse, getSante, getBilan, getEtalons, getDigest, getNickFiche, getDamFiche,
   runBacktest, runBacktestOptimise, listReunions, listBacktestFilters, COTE_BANDS, BET_LINES, OPT_BET_LINES, OPT_POOL, STAKE,
 } from '../services/platia.js'
 import { Section, Spinner, EmptyState, Badge, ErrorBanner } from '../components/ui.jsx'
@@ -430,6 +430,7 @@ function CourseTable({ analyse, onReanalyser, busy, onOpenEtalon }) {
   const { openHorse } = useApp()
   const [sel, setSel] = useState(null)
   const [nick, setNick] = useState(null) // { pere, pereMere } du croisement ouvert
+  const [dam, setDam] = useState(null) // nom de la poulinière dont la fiche est ouverte
   const critIds = Object.keys(analyse.poids || {})
   const labels = {}
   for (const p of analyse.partants) for (const [id, c] of Object.entries(p.criteres)) labels[id] = c.label
@@ -515,15 +516,17 @@ function CourseTable({ analyse, onReanalyser, busy, onOpenEtalon }) {
           onOpenHorse={(nom) => openHorse(nom)}
           onOpenEtalon={onOpenEtalon}
           onOpenNick={(pere, pereMere) => setNick({ pere, pereMere })}
+          onOpenDam={(nom) => setDam(nom)}
         />
       )}
 
       {nick && <NickFicheModal pere={nick.pere} pereMere={nick.pereMere} onClose={() => setNick(null)} />}
+      {dam && <DamFicheModal nom={dam} onClose={() => setDam(null)} />}
     </Section>
   )
 }
 
-function HorseDetail({ partant: p, ia, onClose, onOpenHorse, onOpenEtalon, onOpenNick }) {
+function HorseDetail({ partant: p, ia, onClose, onOpenHorse, onOpenEtalon, onOpenNick, onOpenDam }) {
   if (!p) return null
   const lignes = p.criteres.lignes?.confrontations || []
   const resumeTerrain = p.criteres.terrain?.resume
@@ -544,7 +547,11 @@ function HorseDetail({ partant: p, ia, onClose, onOpenHorse, onOpenEtalon, onOpe
               {p.pere
                 ? <button className="font-semibold text-green hover:underline" onClick={() => onOpenEtalon?.(p.pere)} title="Voir le classement de rentabilité de cet étalon">{p.pere}</button>
                 : <b>?</b>}
-              {' '}et {p.mere || '?'} (par <b>{p.pereMere || '?'}</b>)
+              {' '}et{' '}
+              {p.mere
+                ? <button className="font-semibold text-green hover:underline" onClick={() => onOpenDam?.(p.mere)} title="Fiche poulinière : souche maternelle + produits réels déjà courus">{p.mere}</button>
+                : <b>?</b>}
+              {' '}(par <b>{p.pereMere || '?'}</b>)
               {p.pere && p.pereMere && (
                 <button
                   className="ml-2 chip bg-green-soft text-green text-[11px] hover:bg-green hover:text-white"
@@ -1105,6 +1112,9 @@ function BilanPanel() {
           {/* Pertinence du nicking : l'indice de croisement tient-il ses promesses ? */}
           <NickingBreakdown nicking={bilan.nicking} />
 
+          {/* Black-type tracker : les chevaux signalés ⭐ souche d'élite tiennent-ils en piste ? */}
+          <BlackTypeBreakdown blacktype={bilan.blacktype} />
+
           {/* Ce que l'algo a raté : les top-3 manqués + raison probable */}
           <ManquesBreakdown manques={bilan.manques} />
 
@@ -1368,6 +1378,75 @@ function DimBreakdown({ title, rows, colLabel, min = 2, max = Infinity }) {
   )
 }
 
+// Black-type tracker : suit les chevaux signalés ⭐ (souche maternelle d'élite) et
+// confronte leur palmarès RÉEL sur les analyses archivées. « Black-type confirmé »
+// = a gagné/placé une course à conditions (où il se gagne). Valide après coup le
+// signal génétique : une souche d'élite produit-elle vraiment des chevaux de course ?
+function BlackTypeBreakdown({ blacktype }) {
+  if (!blacktype) return null
+  const { n, juges, top3, top3Rate, confirmes, chevaux } = blacktype
+  if (!n) {
+    return (
+      <div>
+        <h4 className="mb-2 text-sm font-semibold text-green-deep">⭐ Black-type tracker (souche maternelle d'élite)</h4>
+        <p className="text-xs text-muted">
+          Aucun cheval signalé ⭐ souche black-type parmi les analyses archivées. Cette validation s'alimentera
+          à mesure que des courses d'inédits au pedigree maternel d'élite seront analysées et leurs arrivées archivées.
+        </p>
+      </div>
+    )
+  }
+  const rangCls = (h) =>
+    h.blackTypeGagne ? 'bg-gold text-ink' : h.meilleurRang != null && h.meilleurRang <= 3 ? 'bg-green-soft text-green' : 'bg-line/40 text-muted'
+  return (
+    <div>
+      <h4 className="mb-2 text-sm font-semibold text-green-deep">⭐ Black-type tracker (souche maternelle d'élite)</h4>
+      <p className="mb-3 text-xs text-muted">
+        Suit les chevaux signalés <b>⭐ souche black-type</b> (lignée maternelle d'élite) et confronte leur
+        palmarès <b>réel</b>. « Confirmé » = le cheval a gagné ou placé une <b>course à conditions</b>, là où se
+        gagne le black-type. Valide après coup le signal génétique.
+      </p>
+
+      <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Stat label="Chevaux suivis" value={n} sub={`${juges} sortie(s) jugée(s)`} />
+        <Stat label="Black-type confirmés" value={confirmes} cls={confirmes ? 'text-green' : 'text-muted'} sub="gagné/placé en conditions" />
+        <Stat label="Réussite top-3" value={top3Rate != null ? pct(top3Rate) : '—'} sub={`${top3} placé(s) au total`} />
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className="th">Cheval</th>
+              <th className="th">Souche (mère)</th>
+              <th className="th text-center">Note</th>
+              <th className="th text-center">Sorties jugées</th>
+              <th className="th text-center">Meilleur rang</th>
+              <th className="th text-center">Black-type</th>
+            </tr>
+          </thead>
+          <tbody>
+            {chevaux.map((h) => (
+              <tr key={h.nom} className="hover:bg-green-soft/40">
+                <td className="td font-semibold">{h.nom}</td>
+                <td className="td text-xs text-muted">{h.mere || '?'}</td>
+                <td className="td text-center">{h.note != null ? `${h.note}/5` : '—'}</td>
+                <td className="td text-center">{h.juges}{h.juges ? ` (${h.gagnants}V / ${h.top3}top-3)` : ''}</td>
+                <td className="td text-center">{h.meilleurRang != null ? `${h.meilleurRang}e` : '—'}</td>
+                <td className="td text-center">
+                  <span className={`inline-block rounded px-1.5 py-0.5 text-xs font-bold ${rangCls(h)}`}>
+                    {h.blackTypeGagne ? '✓ confirmé' : '—'}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 // Pertinence du nicking : confronte la note de croisement (père × père de mère)
 // au résultat réel. Répond à « le signal est-il réel ou cosmétique ? » via la
 // corrélation note ↔ victoire + l'écart de réussite nick fort (≥4) vs faible (≤2).
@@ -1549,6 +1628,130 @@ function NickFicheModal({ pere, pereMere, onClose }) {
                         <tr key={`${p.date}-${p.reunion}-${p.course}-${p.numPmu}-${i}`} className="hover:bg-green-soft/40">
                           <td className="td whitespace-nowrap text-muted">{frShort(p.date)}</td>
                           <td className="td font-semibold">{p.nom}</td>
+                          <td className="td text-xs text-muted">{p.hippodrome || '?'}{p.libelle ? ` · ${p.libelle}` : ''}</td>
+                          <td className="td text-center">{p.cote != null ? p.cote : '—'}</td>
+                          <td className="td text-center">
+                            <span className={`inline-block min-w-[2.2rem] rounded px-1.5 py-0.5 text-xs font-bold ${rangCls(p)}`}>
+                              {p.juge ? `${p.rang}e` : 'à venir'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// Fiche d'une poulinière (mère) en modale, pendant MATERNEL de la fiche croisement :
+// la note Claude mise en cache (aptitude terrain/distance transmise, précocité,
+// black-type de la souche) + la liste de ses produits réels déjà courus avec leur
+// rang. Boucle le signal de souche maternelle au résultat réel en piste.
+function DamFicheModal({ nom, onClose }) {
+  const [fiche, setFiche] = useState(null)
+  const [err, setErr] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    setLoading(true); setErr(null); setFiche(null)
+    getDamFiche(nom)
+      .then(setFiche)
+      .catch((e) => setErr(e.message === 'HTTP 404' ? null : e.message))
+      .finally(() => setLoading(false))
+  }, [nom])
+
+  const rangCls = (p) =>
+    !p.juge ? 'bg-line/40 text-muted' : p.won ? 'bg-gold text-ink' : p.top3 ? 'bg-green-soft text-green' : 'bg-rose-100 text-rose-700'
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
+      <div className="mt-10 w-full max-w-2xl rounded-2xl border border-line bg-surface p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <h3 className="text-base font-bold text-green-deep">
+            🐎 Poulinière <span className="text-ink">{fiche?.nom || nom}</span>
+            <div className="text-xs font-normal text-muted">souche maternelle</div>
+          </h3>
+          <button onClick={onClose} className="rounded-lg px-2 py-1 text-muted hover:bg-line/40">✕</button>
+        </div>
+
+        {loading && <Spinner label="Chargement de la fiche…" />}
+        {err && <ErrorBanner message={err} />}
+        {!loading && !err && !fiche && (
+          <EmptyState icon="🐎" title="Poulinière encore inconnue"
+            hint="Cette mère n'a pas encore été notée et aucun de ses produits n'est passé dans une analyse archivée. La fiche s'alimentera dès qu'une course d'inédits la fera apparaître." />
+        )}
+
+        {fiche && (
+          <div className="space-y-4">
+            {/* Note Claude mise en cache (ou absence assumée) */}
+            {fiche.rating ? (
+              <div className="rounded-xl border border-line bg-page p-3">
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  {fiche.rating.blackType != null && (
+                    <span className={`inline-block rounded-lg px-2 py-0.5 text-sm font-bold ${scoreCls((fiche.rating.blackType ?? 0) * 20)}`}>
+                      ⭐ Black-type {fiche.rating.blackType}/5
+                    </span>
+                  )}
+                  {fiche.rating.precocite != null && <span className="chip bg-green-soft text-green text-[11px]">précocité {fiche.rating.precocite}/5</span>}
+                  {fiche.rating.distance && <span className="chip bg-green-soft text-green text-[11px]">{fiche.rating.distance}</span>}
+                  {fiche.rating.confiance != null && <span className="text-xs text-muted">confiance {fiche.rating.confiance}/5</span>}
+                </div>
+                {fiche.rating.resume && <p className="text-sm leading-relaxed">{fiche.rating.resume}</p>}
+                {fiche.rating.terrain && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {Object.entries(TERRAIN_LABEL).map(([k, lbl]) =>
+                      fiche.rating.terrain[k] != null ? (
+                        <span key={k} className="rounded bg-surface px-1.5 py-0.5 text-[11px] text-muted">
+                          {lbl} <b className="text-ink">{fiche.rating.terrain[k]}/5</b>
+                        </span>
+                      ) : null
+                    )}
+                  </div>
+                )}
+                {fiche.rating.evalueLe && <div className="mt-1 text-[10px] text-muted/70">évalué le {fiche.rating.evalueLe}</div>}
+              </div>
+            ) : (
+              <p className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800">
+                Poulinière pas encore notée par l'IA — seuls ses produits déjà courus sont listés ci-dessous.
+              </p>
+            )}
+
+            {/* Produits réels + bilan piste */}
+            {fiche.juges > 0 && (
+              <div className="grid grid-cols-3 gap-2">
+                <Stat label="Produits jugés" value={fiche.juges} />
+                <Stat label="% victoire" value={fiche.winRate != null ? pct(fiche.winRate) : '—'} sub={`${fiche.gagnants} gagnant(s)`} />
+                <Stat label="% top-3" value={fiche.top3Rate != null ? pct(fiche.top3Rate) : '—'} sub={`${fiche.top3} placé(s)`} />
+              </div>
+            )}
+
+            {fiche.n === 0 ? (
+              <p className="text-xs text-muted">Aucun produit de cette poulinière n'est encore passé dans une analyse archivée.</p>
+            ) : (
+              <div>
+                <h4 className="mb-2 text-sm font-semibold text-green-deep">Produits passés en analyse ({fiche.n})</h4>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr>
+                        <th className="th">Date</th>
+                        <th className="th">Produit</th>
+                        <th className="th">Course</th>
+                        <th className="th text-center">Cote</th>
+                        <th className="th text-center">Arrivée</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {fiche.produits.map((p, i) => (
+                        <tr key={`${p.date}-${p.reunion}-${p.course}-${p.numPmu}-${i}`} className="hover:bg-green-soft/40">
+                          <td className="td whitespace-nowrap text-muted">{frShort(p.date)}</td>
+                          <td className="td font-semibold">{p.nom}{p.pere ? <span className="ml-1 text-[11px] font-normal text-muted">par {p.pere}</span> : null}</td>
                           <td className="td text-xs text-muted">{p.hippodrome || '?'}{p.libelle ? ` · ${p.libelle}` : ''}</td>
                           <td className="td text-center">{p.cote != null ? p.cote : '—'}</td>
                           <td className="td text-center">
