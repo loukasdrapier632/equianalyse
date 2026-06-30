@@ -1268,8 +1268,21 @@ function DimBreakdown({ title, rows, colLabel, min = 2, max = Infinity }) {
 const NICK_MIN = 20
 
 function NickingBreakdown({ nicking }) {
-  if (!nicking || !nicking.n) return null
+  if (!nicking) return null
   const { n, bins, correlation, fort, faible } = nicking
+  // Encore aucun croisement évalué parmi les courses jugées : on garde la section
+  // visible (le bilan du nicking est attendu) en expliquant pourquoi elle est vide.
+  if (!n) {
+    return (
+      <div>
+        <h4 className="mb-2 text-sm font-semibold text-green-deep">🧬 Pertinence du nicking (croisement père × père de mère)</h4>
+        <p className="text-xs text-muted">
+          Aucun croisement encore évalué parmi les courses jugées. Cette validation s'alimentera à mesure que des
+          courses d'inédits au croisement noté seront analysées et leurs arrivées archivées.
+        </p>
+      </div>
+    )
+  }
   const verdict =
     n < NICK_MIN || correlation == null
       ? { txt: `Échantillon encore trop maigre (${n} partants notés) pour conclure.`, cls: 'text-muted' }
