@@ -21,6 +21,9 @@ export const getDigest = (date) => call(`/api/platia/digest/${date}`)
 // Tableau de bord « Bilan » : réussite par algo, ROI value bets, calibration —
 // calculé serveur sur les arrivées PMU archivées (aucun règlement côté client).
 export const getBilan = () => call('/api/platia/bilan')
+// Classement « étalon du moment » : géniteurs les plus rentables sur les analyses
+// archivées (ROI 1 € gagnant au rapport PMU réel). `min` = produits min. par étalon.
+export const getEtalons = (min) => call(`/api/platia/etalons${min ? `?min=${min}` : ''}`)
 
 export const postAnalyse = (date, r, c, body = {}) =>
   call(`/api/platia/analyse/${date}/${r}/${c}`, {

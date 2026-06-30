@@ -5,9 +5,9 @@
 // rapports PMU réels (5 € par pari : simple gagnant, couplé gagnant/placé, trio).
 // L'analyse (synthèse Claude) ne tourne qu'en local ; les scores et le backtest
 // fonctionnent partout. 100 % données réelles, jamais de mock.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  getProgramme, getReunion, getAnalyse, postAnalyse, getSante, getBilan, getDigest,
+  getProgramme, getReunion, getAnalyse, postAnalyse, getSante, getBilan, getEtalons, getDigest,
   runBacktest, runBacktestOptimise, listReunions, listBacktestFilters, COTE_BANDS, BET_LINES, OPT_BET_LINES, OPT_POOL, STAKE,
 } from '../services/platia.js'
 import { Section, Spinner, EmptyState, Badge, ErrorBanner } from '../components/ui.jsx'
@@ -92,7 +92,14 @@ export default function PlatIA() {
   const [progress, setProgress] = useState(null)
   const [erreur, setErreur] = useState(null)
   const [sante, setSante] = useState(null)
-  const [backtest, setBacktest] = useState(null) // null | 'strict' | 'optimise'
+  const [backtest, setBacktest] = useState(null) // null | 'strict' | 'optimise' | 'bilan' | 'recap' | 'etalons'
+  const [etalonFocus, setEtalonFocus] = useState(null) // étalon à surligner à l'ouverture du classement
+
+  // Ouvre le classement des étalons en surlignant un géniteur (depuis une fiche partant).
+  function ouvrirEtalon(nom) {
+    setEtalonFocus(nom || null)
+    setBacktest('etalons')
+  }
 
   useEffect(() => { getSante().then(setSante).catch(() => setSante({ claudeErreur: 'backend injoignable' })) }, [])
 
@@ -218,6 +225,13 @@ export default function PlatIA() {
               📈 Bilan algo
             </button>
             <button
+              onClick={() => setBacktest((v) => (v === 'etalons' ? null : 'etalons'))}
+              className={`chip border ${backtest === 'etalons' ? 'bg-gold text-ink border-gold' : 'border-green text-green hover:bg-green-soft'} font-semibold`}
+              title="Classe les géniteurs (pères) les plus rentables sur les analyses archivées : volume, % victoire / top-3 et ROI 1 € gagnant au rapport PMU réel"
+            >
+              🐎 Étalons du moment
+            </button>
+            <button
               onClick={() => { speakDigest(date).catch((e) => setErreur(e.message)) }}
               className="chip border border-green text-green hover:bg-green-soft font-semibold"
               title="Lit à voix haute le digest « Ma Journée » de la date sélectionnée (coups du jour + value bets)"
@@ -260,7 +274,9 @@ export default function PlatIA() {
         ? <RecapPanel key="recap" />
         : backtest === 'bilan'
           ? <BilanPanel key="bilan" />
-          : backtest && <BacktestPanel key={backtest} optimise={backtest === 'optimise'} />}
+          : backtest === 'etalons'
+            ? <EtalonsPanel key="etalons" focus={etalonFocus} />
+            : backtest && <BacktestPanel key={backtest} optimise={backtest === 'optimise'} />}
 
       {erreur && <ErrorBanner message={erreur} />}
 
@@ -377,7 +393,7 @@ export default function PlatIA() {
 
       {/* Analyse de la course */}
       {analyse && analyse.partants && (
-        <CourseTable analyse={analyse} onReanalyser={() => analyserCourse(analyse.course, true)} busy={!!progress} />
+        <CourseTable analyse={analyse} onReanalyser={() => analyserCourse(analyse.course, true)} busy={!!progress} onOpenEtalon={ouvrirEtalon} />
       )}
     </div>
   )
@@ -410,7 +426,7 @@ function DisciplineFilter({ courses, value, onChange }) {
 }
 
 // === Tableau d'analyse d'une course =========================================
-function CourseTable({ analyse, onReanalyser, busy }) {
+function CourseTable({ analyse, onReanalyser, busy, onOpenEtalon }) {
   const { openHorse } = useApp()
   const [sel, setSel] = useState(null)
   const critIds = Object.keys(analyse.poids || {})
@@ -496,13 +512,14 @@ function CourseTable({ analyse, onReanalyser, busy }) {
           ia={analyse.ia?.partants?.[sel]}
           onClose={() => setSel(null)}
           onOpenHorse={(nom) => openHorse(nom)}
+          onOpenEtalon={onOpenEtalon}
         />
       )}
     </Section>
   )
 }
 
-function HorseDetail({ partant: p, ia, onClose, onOpenHorse }) {
+function HorseDetail({ partant: p, ia, onClose, onOpenHorse, onOpenEtalon }) {
   if (!p) return null
   const lignes = p.criteres.lignes?.confrontations || []
   const resumeTerrain = p.criteres.terrain?.resume
@@ -518,7 +535,13 @@ function HorseDetail({ partant: p, ia, onClose, onOpenHorse }) {
             {p.jockey} · {p.entraineur}{p.proprietaire ? ` · prop. ${p.proprietaire}` : ''}{p.handicapValeur != null ? ` · valeur ${p.handicapValeur}` : ''}
           </div>
           {(p.pere || p.pereMere) && (
-            <div className="mt-0.5 text-xs text-muted">par <b>{p.pere || '?'}</b> et {p.mere || '?'} (par <b>{p.pereMere || '?'}</b>)</div>
+            <div className="mt-0.5 text-xs text-muted">
+              par{' '}
+              {p.pere
+                ? <button className="font-semibold text-green hover:underline" onClick={() => onOpenEtalon?.(p.pere)} title="Voir le classement de rentabilité de cet étalon">{p.pere}</button>
+                : <b>?</b>}
+              {' '}et {p.mere || '?'} (par <b>{p.pereMere || '?'}</b>)
+            </div>
           )}
         </div>
         <button onClick={onClose} className="rounded-lg px-2 py-1 text-muted hover:bg-line/40">✕</button>
@@ -1093,6 +1116,103 @@ function CalibrationChart({ calibration }) {
         ))}
       </div>
     </div>
+  )
+}
+
+// === Panneau « Étalons du moment » ==========================================
+// Classement des géniteurs (pères) les plus RENTABLES sur les analyses archivées :
+// volume de produits, % victoire / top-3 et ROI d'1 € gagnant réglé au rapport PMU
+// réel. Ouvrable seul, ou ciblé sur un étalon depuis une fiche partant (`focus`).
+const normEtalon = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim()
+
+function EtalonsPanel({ focus }) {
+  const [min, setMin] = useState(4)
+  const [data, setData] = useState(null)
+  const [err, setErr] = useState(null)
+  const focusRef = useRef(null)
+
+  useEffect(() => {
+    setData(null); setErr(null)
+    getEtalons(min).then(setData).catch((e) => setErr(e.message))
+  }, [min])
+
+  // Défile vers l'étalon ciblé une fois le classement chargé.
+  useEffect(() => {
+    if (data && focus && focusRef.current) focusRef.current.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [data, focus])
+
+  const netCls = (n) => (n > 0 ? 'text-green' : n < 0 ? 'text-rose-600' : 'text-muted')
+  const focusAbsent = focus && data && !data.sires.some((s) => normEtalon(s.nom) === normEtalon(focus))
+
+  return (
+    <Section title="🐎 Étalons du moment — géniteurs les plus rentables">
+      <p className="mb-3 text-xs text-muted">
+        Agrège tous les partants des <b>analyses archivées</b> par père et les confronte aux arrivées PMU <b>réelles</b> :
+        volume de produits, taux de victoire / top-3 et <b>ROI</b> d'une mise d'1 € sur le gagnant à chaque produit
+        (réglée au rapport PMU réel). Les lignées les plus rentables d'abord.
+      </p>
+
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <label className="text-muted">Produits minimum par étalon :</label>
+        <select value={min} onChange={(e) => setMin(Number(e.target.value))}
+          className="rounded-lg border border-line bg-surface px-2 py-1.5 text-sm">
+          {[1, 2, 3, 4, 6, 8, 10].map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </div>
+
+      {err && <ErrorBanner message={err} />}
+      {!data && !err && <Spinner label="Calcul du classement…" />}
+
+      {data && (data.n === 0 ? (
+        <EmptyState icon="🐎" title="Aucun étalon classé" hint={`Pas assez de produits par étalon (seuil ${min}) sur les analyses archivées. Baisse le seuil ou analyse plus de courses.`} />
+      ) : (
+        <div className="space-y-3">
+          {focusAbsent && (
+            <div className="rounded-xl border border-gold/40 bg-gold-soft/40 p-2.5 text-sm text-ink">
+              <b>{focus}</b> n'apparaît pas avec moins de <b>{min}</b> produit(s) analysé(s) — abaisse le seuil pour le voir.
+            </div>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr>
+                  <th className="th">#</th>
+                  <th className="th">Étalon</th>
+                  <th className="th text-center">Produits</th>
+                  <th className="th text-center">Victoires</th>
+                  <th className="th text-center">% V</th>
+                  <th className="th text-center">% Top-3</th>
+                  <th className="th text-right">Net (1 €/produit)</th>
+                  <th className="th text-right">ROI</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.sires.map((s, i) => {
+                  const cible = normEtalon(s.nom) === normEtalon(focus)
+                  return (
+                    <tr key={s.nom} ref={cible ? focusRef : null}
+                      className={`hover:bg-green-soft/40 ${cible ? 'bg-gold-soft/60 ring-2 ring-gold' : ''}`}>
+                      <td className="td text-muted">{i + 1}</td>
+                      <td className="td font-semibold">{s.nom}</td>
+                      <td className="td text-center">{s.partants}</td>
+                      <td className="td text-center">{s.gagnants}</td>
+                      <td className="td text-center">{pct(s.winRate)}</td>
+                      <td className="td text-center">{pct(s.top3Rate)}</td>
+                      <td className={`td text-right font-semibold ${netCls(s.net)}`}>{eur(s.net)}</td>
+                      <td className={`td text-right ${netCls(s.net)}`}>{s.roi != null ? pct(s.roi) : '—'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-[11px] text-muted">
+            ⚠️ Classement indicatif sur l'échantillon d'analyses dont l'arrivée PMU est connue ({data.partantsTotal} partants).
+            Un fort ROI sur peu de produits est fragile : croise-le avec le volume. Le jeu comporte des risques.
+          </p>
+        </div>
+      ))}
+    </Section>
   )
 }
 

@@ -14,6 +14,7 @@ import { resolveClaudeBin } from './claude.mjs'
 import { DATA_DIR, diskGet } from './cache.mjs'
 import { buildDigest } from './digest.mjs'
 import { buildBilan } from './bilan.mjs'
+import { buildEtalons } from './etalons.mjs'
 import { getResult, settleResult } from './results.mjs'
 
 export const platiaRouter = express.Router()
@@ -141,6 +142,18 @@ platiaRouter.get('/digest/:date', (req, res) => {
 platiaRouter.get('/bilan', (req, res) => {
   try {
     res.json(buildBilan())
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) })
+  }
+})
+
+// Classement « étalon du moment » : géniteurs les plus rentables sur les analyses
+// archivées (volume, % victoire / top-3, ROI 1 € gagnant au rapport PMU réel).
+// ?min=N règle le nombre minimal de produits pour qu'un étalon soit classé.
+platiaRouter.get('/etalons', (req, res) => {
+  try {
+    const min = Number(req.query.min)
+    res.json(buildEtalons(Number.isFinite(min) && min > 0 ? { minRunners: min } : undefined))
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) })
   }
