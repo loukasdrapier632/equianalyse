@@ -13,9 +13,9 @@ import { analyseCourse, getAnalyse } from './analyse.mjs'
 import { resolveClaudeBin } from './claude.mjs'
 import { DATA_DIR, diskGet } from './cache.mjs'
 import { buildDigest } from './digest.mjs'
-import { buildBilan } from './bilan.mjs'
+import { buildBilan, buildNickFiche } from './bilan.mjs'
 import { buildEtalons } from './etalons.mjs'
-import { lookupNickRatings } from './nicks.mjs'
+import { lookupNickRatings, nickKey } from './nicks.mjs'
 import { getResult, settleResult } from './results.mjs'
 
 export const platiaRouter = express.Router()
@@ -155,6 +155,22 @@ platiaRouter.post('/nicks/lookup', (req, res) => {
   try {
     const pairs = Array.isArray(req.body?.pairs) ? req.body.pairs : []
     res.json({ results: lookupNickRatings(pairs) })
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) })
+  }
+})
+
+// Fiche d'un croisement (« nicking ») : la note Claude mise en cache + la liste
+// des PRODUITS RÉELS de ce couple père × père de mère déjà passés dans les analyses
+// archivées, avec leur rang d'arrivée. ?sire=…&damsire=… ; clé calculée serveur.
+// 404 si le couple n'a ni note ni produit connu. Aucun appel réseau.
+platiaRouter.get('/nick', (req, res) => {
+  try {
+    const key = nickKey(req.query.sire, req.query.damsire)
+    if (!key) return res.status(400).json({ error: 'sire et damsire attendus' })
+    const fiche = buildNickFiche(key)
+    if (!fiche) return res.status(404).json({ exists: false })
+    res.json(fiche)
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) })
   }

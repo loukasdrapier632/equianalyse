@@ -7,7 +7,7 @@
 // fonctionnent partout. 100 % données réelles, jamais de mock.
 import { useEffect, useRef, useState } from 'react'
 import {
-  getProgramme, getReunion, getAnalyse, postAnalyse, getSante, getBilan, getEtalons, getDigest,
+  getProgramme, getReunion, getAnalyse, postAnalyse, getSante, getBilan, getEtalons, getDigest, getNickFiche,
   runBacktest, runBacktestOptimise, listReunions, listBacktestFilters, COTE_BANDS, BET_LINES, OPT_BET_LINES, OPT_POOL, STAKE,
 } from '../services/platia.js'
 import { Section, Spinner, EmptyState, Badge, ErrorBanner } from '../components/ui.jsx'
@@ -429,6 +429,7 @@ function DisciplineFilter({ courses, value, onChange }) {
 function CourseTable({ analyse, onReanalyser, busy, onOpenEtalon }) {
   const { openHorse } = useApp()
   const [sel, setSel] = useState(null)
+  const [nick, setNick] = useState(null) // { pere, pereMere } du croisement ouvert
   const critIds = Object.keys(analyse.poids || {})
   const labels = {}
   for (const p of analyse.partants) for (const [id, c] of Object.entries(p.criteres)) labels[id] = c.label
@@ -513,13 +514,16 @@ function CourseTable({ analyse, onReanalyser, busy, onOpenEtalon }) {
           onClose={() => setSel(null)}
           onOpenHorse={(nom) => openHorse(nom)}
           onOpenEtalon={onOpenEtalon}
+          onOpenNick={(pere, pereMere) => setNick({ pere, pereMere })}
         />
       )}
+
+      {nick && <NickFicheModal pere={nick.pere} pereMere={nick.pereMere} onClose={() => setNick(null)} />}
     </Section>
   )
 }
 
-function HorseDetail({ partant: p, ia, onClose, onOpenHorse, onOpenEtalon }) {
+function HorseDetail({ partant: p, ia, onClose, onOpenHorse, onOpenEtalon, onOpenNick }) {
   if (!p) return null
   const lignes = p.criteres.lignes?.confrontations || []
   const resumeTerrain = p.criteres.terrain?.resume
@@ -541,6 +545,29 @@ function HorseDetail({ partant: p, ia, onClose, onOpenHorse, onOpenEtalon }) {
                 ? <button className="font-semibold text-green hover:underline" onClick={() => onOpenEtalon?.(p.pere)} title="Voir le classement de rentabilité de cet étalon">{p.pere}</button>
                 : <b>?</b>}
               {' '}et {p.mere || '?'} (par <b>{p.pereMere || '?'}</b>)
+              {p.pere && p.pereMere && (
+                <button
+                  className="ml-2 chip bg-green-soft text-green text-[11px] hover:bg-green hover:text-white"
+                  onClick={() => onOpenNick?.(p.pere, p.pereMere)}
+                  title="Fiche du croisement : note + produits réels déjà courus">
+                  🧬 croisement
+                </button>
+              )}
+            </div>
+          )}
+          {/* Signaux génétiques : consanguinité (line-breeding) + souche black-type */}
+          {(inbreedingLabel(p.consanguinite) || p.souche?.label) && (
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              {inbreedingLabel(p.consanguinite) && (
+                <span className="chip bg-rose-50 text-rose-700 text-[11px]" title={p.consanguinite?.resume || 'Ancêtre dupliqué père × mère'}>
+                  🩸 {inbreedingLabel(p.consanguinite)}
+                </span>
+              )}
+              {p.souche?.label && (
+                <span className="chip bg-gold-soft text-gold-deep text-[11px]" title={`Black-type ${p.souche.note}/5 — souche maternelle d'élite`}>
+                  ⭐ {p.souche.label}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -1078,6 +1105,9 @@ function BilanPanel() {
           {/* Pertinence du nicking : l'indice de croisement tient-il ses promesses ? */}
           <NickingBreakdown nicking={bilan.nicking} />
 
+          {/* Ce que l'algo a raté : les top-3 manqués + raison probable */}
+          <ManquesBreakdown manques={bilan.manques} />
+
           {/* Courbe de calibration */}
           <CalibrationChart calibration={bilan.calibration} />
 
@@ -1087,6 +1117,83 @@ function BilanPanel() {
         </div>
       ))}
     </Section>
+  )
+}
+
+// « Ce que l'algo a raté » : les courses jugées où le 1er choix a manqué le top-3,
+// avec une raison probable DÉDUITE des seules données archivées (cote du choix,
+// cote réelle du vainqueur, type d'algo). Diagnostic plutôt que score brut : on
+// voit où et POURQUOI l'algo se trompe, pas seulement combien de fois.
+const RAISON_LABEL = {
+  'vainqueur-surprise': { txt: 'Vainqueur surprise (gros outsider)', cls: 'bg-purple-100 text-purple-700' },
+  'faux-favori': { txt: '1er choix très attendu, pourtant battu', cls: 'bg-rose-100 text-rose-700' },
+  inedits: { txt: 'Inédits (peu de repères)', cls: 'bg-amber-100 text-amber-800' },
+  'choix-peu-soutenu': { txt: '1er choix peu soutenu au marché', cls: 'bg-sky-100 text-sky-700' },
+  'course-ouverte': { txt: 'Course ouverte / indécise', cls: 'bg-line/50 text-muted' },
+}
+
+function ManquesBreakdown({ manques }) {
+  if (!manques) return null
+  const { n, juges, liste, parRaison } = manques
+  return (
+    <div>
+      <h4 className="mb-2 text-sm font-semibold text-green-deep">🔍 Ce que l'algo a raté</h4>
+      <p className="mb-3 text-xs text-muted">
+        Les courses jugées où le <b>1er choix de l'algo a manqué le top-3</b> ({n} sur {juges} jugées), avec une
+        <b> raison probable</b> déduite des données réelles. Diagnostic, pas reproche : le repérage des schémas d'échec
+        guide les réglages.
+      </p>
+
+      {n === 0 ? (
+        <p className="text-xs text-muted">Aucun raté sur l'échantillon jugé — ou pas encore assez de courses archivées.</p>
+      ) : (
+        <>
+          {parRaison.length > 0 && (
+            <div className="mb-3 flex flex-wrap gap-1.5">
+              {parRaison.map((r) => (
+                <span key={r.raison} className={`chip text-[11px] ${RAISON_LABEL[r.raison]?.cls || 'bg-line/50 text-muted'}`}>
+                  {RAISON_LABEL[r.raison]?.txt || r.raison} · {r.n}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr>
+                  <th className="th">Date</th>
+                  <th className="th">Course</th>
+                  <th className="th">1er choix battu</th>
+                  <th className="th">Vainqueur</th>
+                  <th className="th">Raison probable</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liste.map((m, i) => (
+                  <tr key={`${m.date}-${m.reunion}-${m.course}-${i}`} className="hover:bg-green-soft/40">
+                    <td className="td whitespace-nowrap text-muted">{frShort(m.date)}</td>
+                    <td className="td text-xs text-muted">{m.hippodrome || '?'} · R{m.reunion}C{m.course}</td>
+                    <td className="td">
+                      <span className="font-semibold">{m.pick.nom}</span>
+                      {m.pick.cote != null && <span className="ml-1 text-xs text-muted">@ {m.pick.cote}</span>}
+                    </td>
+                    <td className="td">
+                      <span className="text-ink">{m.winner.nom || `N°${m.winner.numPmu}`}</span>
+                      {m.winner.cote != null && <span className="ml-1 text-xs text-muted">@ {m.winner.cote}</span>}
+                    </td>
+                    <td className="td">
+                      <span className={`chip text-[11px] ${RAISON_LABEL[m.raison]?.cls || 'bg-line/50 text-muted'}`}>
+                        {RAISON_LABEL[m.raison]?.txt || m.raison}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -1341,6 +1448,128 @@ function NickingBreakdown({ nicking }) {
   )
 }
 
+// Fiche d'un croisement (« nicking ») en modale : la note Claude mise en cache +
+// la liste des PRODUITS RÉELS de ce couple père × père de mère déjà passés dans
+// les analyses, avec leur rang d'arrivée. Boucle le signal génétique au résultat.
+const TERRAIN_LABEL = { bon: 'Bon', souple: 'Souple', lourd: 'Lourd', psf: 'PSF' }
+
+function NickFicheModal({ pere, pereMere, onClose }) {
+  const [fiche, setFiche] = useState(null)
+  const [err, setErr] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    setLoading(true); setErr(null); setFiche(null)
+    getNickFiche(pere, pereMere)
+      .then(setFiche)
+      .catch((e) => setErr(e.message === 'HTTP 404' ? null : e.message))
+      .finally(() => setLoading(false))
+  }, [pere, pereMere])
+
+  const rangCls = (p) =>
+    !p.juge ? 'bg-line/40 text-muted' : p.won ? 'bg-gold text-ink' : p.top3 ? 'bg-green-soft text-green' : 'bg-rose-100 text-rose-700'
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
+      <div className="mt-10 w-full max-w-2xl rounded-2xl border border-line bg-surface p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <h3 className="text-base font-bold text-green-deep">
+            🧬 Croisement <span className="text-ink">{pere}</span> × <span className="text-ink">{pereMere}</span>
+            <div className="text-xs font-normal text-muted">père × père de mère</div>
+          </h3>
+          <button onClick={onClose} className="rounded-lg px-2 py-1 text-muted hover:bg-line/40">✕</button>
+        </div>
+
+        {loading && <Spinner label="Chargement de la fiche…" />}
+        {err && <ErrorBanner message={err} />}
+        {!loading && !err && !fiche && (
+          <EmptyState icon="🧬" title="Croisement encore vierge"
+            hint="Ce couple n'a pas encore été noté et aucun de ses produits n'est passé dans une analyse archivée. La fiche s'alimentera dès qu'une course d'inédits le fera apparaître." />
+        )}
+
+        {fiche && (
+          <div className="space-y-4">
+            {/* Note Claude mise en cache (ou absence assumée) */}
+            {fiche.rating ? (
+              <div className="rounded-xl border border-line bg-page p-3">
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <span className={`inline-block rounded-lg px-2 py-0.5 text-sm font-bold ${scoreCls((fiche.rating.note ?? 0) * 20)}`}>
+                    Note {fiche.rating.note ?? '—'}/5
+                  </span>
+                  {fiche.rating.confiance != null && <span className="text-xs text-muted">confiance {fiche.rating.confiance}/5</span>}
+                  {fiche.rating.distance && <span className="chip bg-green-soft text-green text-[11px]">{fiche.rating.distance}</span>}
+                </div>
+                {fiche.rating.resume && <p className="text-sm leading-relaxed">{fiche.rating.resume}</p>}
+                {fiche.rating.terrain && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {Object.entries(TERRAIN_LABEL).map(([k, lbl]) =>
+                      fiche.rating.terrain[k] != null ? (
+                        <span key={k} className="rounded bg-surface px-1.5 py-0.5 text-[11px] text-muted">
+                          {lbl} <b className="text-ink">{fiche.rating.terrain[k]}/5</b>
+                        </span>
+                      ) : null
+                    )}
+                  </div>
+                )}
+                {fiche.rating.evalueLe && <div className="mt-1 text-[10px] text-muted/70">évalué le {fiche.rating.evalueLe}</div>}
+              </div>
+            ) : (
+              <p className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800">
+                Croisement pas encore noté par l'IA — seuls ses produits déjà courus sont listés ci-dessous.
+              </p>
+            )}
+
+            {/* Produits réels + bilan piste */}
+            {fiche.juges > 0 && (
+              <div className="grid grid-cols-3 gap-2">
+                <Stat label="Produits jugés" value={fiche.juges} />
+                <Stat label="% victoire" value={fiche.winRate != null ? pct(fiche.winRate) : '—'} sub={`${fiche.gagnants} gagnant(s)`} />
+                <Stat label="% top-3" value={fiche.top3Rate != null ? pct(fiche.top3Rate) : '—'} sub={`${fiche.top3} placé(s)`} />
+              </div>
+            )}
+
+            {fiche.n === 0 ? (
+              <p className="text-xs text-muted">Aucun produit de ce croisement n'est encore passé dans une analyse archivée.</p>
+            ) : (
+              <div>
+                <h4 className="mb-2 text-sm font-semibold text-green-deep">Produits passés en analyse ({fiche.n})</h4>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr>
+                        <th className="th">Date</th>
+                        <th className="th">Produit</th>
+                        <th className="th">Course</th>
+                        <th className="th text-center">Cote</th>
+                        <th className="th text-center">Arrivée</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {fiche.produits.map((p, i) => (
+                        <tr key={`${p.date}-${p.reunion}-${p.course}-${p.numPmu}-${i}`} className="hover:bg-green-soft/40">
+                          <td className="td whitespace-nowrap text-muted">{frShort(p.date)}</td>
+                          <td className="td font-semibold">{p.nom}</td>
+                          <td className="td text-xs text-muted">{p.hippodrome || '?'}{p.libelle ? ` · ${p.libelle}` : ''}</td>
+                          <td className="td text-center">{p.cote != null ? p.cote : '—'}</td>
+                          <td className="td text-center">
+                            <span className={`inline-block min-w-[2.2rem] rounded px-1.5 py-0.5 text-xs font-bold ${rangCls(p)}`}>
+                              {p.juge ? `${p.rang}e` : 'à venir'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function Stat({ label, value, sub, cls = 'text-ink' }) {
   return (
     <div className="rounded-xl border border-line bg-surface p-3">
@@ -1352,3 +1581,11 @@ function Stat({ label, value, sub, cls = 'text-ink' }) {
 }
 
 const frShort = (iso) => { const [, m, d] = iso.split('-'); return `${d}/${m}` }
+
+// Libellé court du schéma de consanguinité le plus marquant (« Sadler's Wells 4×3 »),
+// ou null si aucun ancêtre dupliqué notable. Miroir front de inbreedingBadge().
+function inbreedingLabel(rating) {
+  const c = rating?.consanguinites?.[0]
+  if (!c?.ancetre) return null
+  return c.motif ? `${c.ancetre} ${c.motif}` : c.ancetre
+}

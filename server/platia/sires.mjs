@@ -42,17 +42,22 @@ Réponds UNIQUEMENT avec un tableau JSON, un objet par étalon, format strict :
 }
 
 // Score « origines » d'un cheval pour un terrain cible, à partir des notes des
-// géniteurs (père ×2, mère ×2, père de mère ×1) et, si disponible, du CROISEMENT
-// père × père de mère (« nicking », ×2) — déterministe une fois le cache rempli.
-// `ratings` fusionne les notes étalons (batchSireRatings) et poulinières
-// (batchDamRatings), indexées par nom normalisé. `nick` est la note du croisement
-// (batchNickRatings) propre à ce cheval, ou null si non évalué.
-export function scoreOrigines({ pere, mere, pereMere }, ratings, bucketCible, nick = null) {
+// géniteurs (père ×2, mère ×2, père de mère ×1), du CROISEMENT père × père de mère
+// (« nicking », ×2) et, si un ancêtre est réellement dupliqué, de la CONSANGUINITÉ
+// (« line-breeding », ×1) — déterministe une fois le cache rempli. `ratings` fusionne
+// les notes étalons (batchSireRatings) et poulinières (batchDamRatings), indexées par
+// nom normalisé. `nick` est la note du croisement (batchNickRatings) propre à ce
+// cheval ; `inbreeding` est son évaluation de consanguinité (batchInbreeding) — l'un
+// comme l'autre null si non évalué.
+export function scoreOrigines({ pere, mere, pereMere }, ratings, bucketCible, nick = null, inbreeding = null) {
   const note = (nom) => (nom ? ratings[normName(nom)] : null)
   const rPere = note(pere)
   const rMere = note(mere)
   const rPM = note(pereMere)
-  if (!rPere && !rMere && !rPM && !nick) return { score: null, detail: 'Origines non évaluées' }
+  // La consanguinité ne compte QUE si un ancêtre est réellement dupliqué père × mère :
+  // un pedigree ouvert ne doit ni booster ni pénaliser le score (composante absente).
+  const inb = inbreeding?.consanguinites?.length ? inbreeding : null
+  if (!rPere && !rMere && !rPM && !nick && !inb) return { score: null, detail: 'Origines non évaluées' }
 
   const parts = []
   let tot = 0
@@ -71,6 +76,18 @@ export function scoreOrigines({ pere, mere, pereMere }, ratings, bucketCible, ni
     tot += s * w
     totW += w
     parts.push(`${label} : ${r.resume || 'n/c'} (terrain ${bucketCible || 'global'} ${t}/5, confiance ${r.confiance ?? '?'}/5)`)
+  }
+  // Consanguinité : composante à note PLATE (pas de terrain), poids faible. Un
+  // line-breeding réputé porteur (note haute) tire vers le haut, une duplication
+  // sur une non-influence tire vers le bas ; pondérée par la confiance comme le reste.
+  if (inb) {
+    const fiab = (inb.confiance ?? 2) / 5
+    const s = Math.round(((inb.note ?? 2) / 5) * 100 * fiab + 50 * (1 - fiab))
+    tot += s * 1
+    totW += 1
+    const motif = inb.consanguinites[0]
+    const etiq = motif.motif ? `${motif.ancetre} ${motif.motif}` : motif.ancetre
+    parts.push(`consanguinité ${etiq} : ${inb.resume || 'n/c'} (note ${inb.note ?? '?'}/5, confiance ${inb.confiance ?? '?'}/5)`)
   }
   return { score: Math.round(tot / totW), detail: parts.join(' — ') }
 }

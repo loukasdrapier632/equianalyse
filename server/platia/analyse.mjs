@@ -7,8 +7,9 @@ import { detectType } from './detect.mjs'
 import { normName } from './parsers.mjs'
 import { runClaude, extractJson } from './claude.mjs'
 import { batchSireRatings, scoreOrigines, terrainParLignee } from './sires.mjs'
-import { batchDamRatings } from './dams.mjs'
+import { batchDamRatings, lineageBadge } from './dams.mjs'
 import { batchNickRatings, nickKey } from './nicks.mjs'
+import { batchInbreeding, inbreedingKey, inbreedingBadge } from './inbreeding.mjs'
 import {
   formePersonne, dernieresPerfs, aptitudeTerrain, reussiteHippodrome,
   valeurHandicap, lignesReference, musiqueScore, premierHandicap,
@@ -138,27 +139,33 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
   // fusionnés dans une seule table indexée par nom, exploitée par scoreOrigines.
   let origRatings = {}
   let nickRatings = {}
+  let inbRatings = {}
   let sireError = null
   if (type.algo === 'inedits' && ia) {
     const siresNoms = []
     const damsNoms = []
     const nickPairs = []
+    const inbHorses = []
     for (const p of partants) {
       const f = fiches.get(p.numPmu)
       const pere = f?.cheval?.pere || p.nomPere
+      const mere = f?.cheval?.mere || p.nomMere
       const pereMere = f?.cheval?.pereMere || p.nomPereMere
       siresNoms.push(pere, pereMere)
-      damsNoms.push(f?.cheval?.mere || p.nomMere)
+      damsNoms.push(mere)
       nickPairs.push({ sire: pere, damsire: pereMere })
+      inbHorses.push({ nom: p.nom, pere, mere, pereMere })
     }
     try {
-      const [sireRatings, damRatings, nicks] = await Promise.all([
+      const [sireRatings, damRatings, nicks, inb] = await Promise.all([
         batchSireRatings(siresNoms),
         batchDamRatings(damsNoms),
         batchNickRatings(nickPairs),
+        batchInbreeding(inbHorses),
       ])
       origRatings = { ...sireRatings, ...damRatings }
       nickRatings = nicks
+      inbRatings = inb
     } catch (e) {
       sireError = String(e.message || e)
     }
@@ -229,7 +236,8 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       const mere = fiche?.cheval?.mere || p.nomMere
       const pereMere = fiche?.cheval?.pereMere || p.nomPereMere
       const nick = nickRatings[nickKey(pere, pereMere)] || null
-      criteres.origines = scoreOrigines({ pere, mere, pereMere }, origRatings, bucketCible, nick)
+      const inb = inbRatings[inbreedingKey(p.nom)] || null
+      criteres.origines = scoreOrigines({ pere, mere, pereMere }, origRatings, bucketCible, nick, inb)
       if (!p.indicateurInedit) {
         // Course d'inédits mais ce cheval a déjà couru : sa musique compte.
         criteres.musique = musiqueScore(p.musique)
@@ -287,6 +295,10 @@ export async function analyseCourse(dateISO, R, C, { terrain = null, force = fal
       pere: fiche?.cheval?.pere || p.nomPere || null,
       mere: fiche?.cheval?.mere || p.nomMere || null,
       pereMere: fiche?.cheval?.pereMere || p.nomPereMere || null,
+      // Signaux génétiques complémentaires (algo inédits) : consanguinité
+      // (ancêtre dupliqué père×mère) et qualité black-type de la souche maternelle.
+      consanguinite: inbRatings[inbreedingKey(p.nom)] || null,
+      souche: lineageBadge(origRatings[normName(fiche?.cheval?.mere || p.nomMere)]),
       handicapValeur: p.handicapValeur ?? null,
       cote: coteOf(p),
       flags,

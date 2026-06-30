@@ -58,6 +58,42 @@ describe('scoreOrigines — croisement (nicking)', () => {
   })
 })
 
+describe('scoreOrigines — consanguinité (line-breeding)', () => {
+  const terrain = { bon: 4, souple: 4, lourd: 4, psf: 4 }
+  const pere = { terrain, confiance: 5, resume: 'bon père' }
+  const ratings = { GALILEO: pere }
+  const chevalArgs = ['bon', null] // bucketCible, nick
+
+  it('un line-breeding réputé porteur tire le score vers le haut', () => {
+    const sans = scoreOrigines({ pere: 'Galileo', mere: null, pereMere: null }, ratings, ...chevalArgs)
+    const inb = { consanguinites: [{ ancetre: "Sadler's Wells", motif: '4x3' }], note: 5, confiance: 5, resume: 'line-breeding porteur' }
+    const avec = scoreOrigines({ pere: 'Galileo', mere: null, pereMere: null }, ratings, 'bon', null, inb)
+    expect(avec.score).toBeGreaterThan(sans.score)
+    expect(avec.detail).toContain("consanguinité Sadler's Wells 4x3")
+  })
+
+  it('une duplication sur une non-influence (note basse) tire le score vers le bas', () => {
+    const sans = scoreOrigines({ pere: 'Galileo', mere: null, pereMere: null }, ratings, ...chevalArgs)
+    const inb = { consanguinites: [{ ancetre: 'Quidam', motif: '5x5' }], note: 0, confiance: 5, resume: 'consanguinité quelconque' }
+    const avec = scoreOrigines({ pere: 'Galileo', mere: null, pereMere: null }, ratings, 'bon', null, inb)
+    expect(avec.score).toBeLessThan(sans.score)
+  })
+
+  it('un pedigree OUVERT (aucun ancêtre dupliqué) ne change pas le score', () => {
+    const sans = scoreOrigines({ pere: 'Galileo', mere: null, pereMere: null }, ratings, ...chevalArgs)
+    const inbVide = { consanguinites: [], note: 2, confiance: 4, resume: 'pas de consanguinité notable' }
+    const avec = scoreOrigines({ pere: 'Galileo', mere: null, pereMere: null }, ratings, 'bon', null, inbVide)
+    expect(avec.score).toBe(sans.score)
+  })
+
+  it('la consanguinité seule (géniteurs non notés) produit tout de même un score', () => {
+    const inb = { consanguinites: [{ ancetre: 'Northern Dancer', motif: '4x4' }], note: 4, confiance: 4, resume: 'connu' }
+    const res = scoreOrigines({ pere: 'X', mere: 'Y', pereMere: 'Z' }, {}, 'bon', null, inb)
+    expect(res.score).not.toBeNull()
+    expect(res.detail).toContain('consanguinité')
+  })
+})
+
 describe('terrainParLignee — repli pedigree quand le cheval débute sur le terrain', () => {
   const fort = { terrain: { bon: 1, souple: 3, lourd: 5, psf: 2 }, confiance: 5, resume: 'tape sur le lourd' }
   const ratings = { GALILEO: fort }

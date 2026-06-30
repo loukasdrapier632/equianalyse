@@ -253,6 +253,133 @@ export function buildNickOf() {
   }
 }
 
+// === Fiche d'un croisement (« nicking ») ====================================
+// Boucle le nicking avec le bilan : pour un couple père × père de mère donné,
+// liste tous ses PRODUITS RÉELS déjà passés dans les analyses archivées avec
+// leur performance (rang d'arrivée), pour confronter la note du croisement à ce
+// qu'il a vraiment donné en piste. FONCTION PURE : `key` = clé nickKey(); chaque
+// partant des analyses est rattaché à ce couple via sa propre clé.
+export function computeNickProduits(analyses, resultOf, key) {
+  const produits = []
+  for (const a of analyses) {
+    const res = resultOf(a)
+    const arrivee = res?.arrivee || []
+    for (const p of a.partants || []) {
+      if (nickKey(p.pere, p.pereMere) !== key) continue
+      // Rang d'arrivée (1-based) si la course est jugée ; null sinon (à venir).
+      const idx = arrivee.indexOf(p.numPmu)
+      const rang = idx >= 0 ? idx + 1 : null
+      produits.push({
+        date: a.date, reunion: a.reunion, course: a.course,
+        hippodrome: a.hippodrome || null, libelle: a.libelle || null,
+        numPmu: p.numPmu, nom: p.nom, mere: p.mere || null, cote: p.cote ?? null,
+        score: p.score ?? null,
+        rang, won: rang === 1, top3: rang != null && rang <= 3, juge: rang != null,
+      })
+    }
+  }
+  // Plus récents d'abord (date puis réunion/course).
+  produits.sort((x, y) =>
+    (y.date + String(y.reunion).padStart(2, '0') + String(y.course).padStart(2, '0'))
+      .localeCompare(x.date + String(x.reunion).padStart(2, '0') + String(x.course).padStart(2, '0'))
+  )
+  const juges = produits.filter((p) => p.juge)
+  const gagnants = juges.filter((p) => p.won).length
+  const top3 = juges.filter((p) => p.top3).length
+  return {
+    produits,
+    n: produits.length,
+    juges: juges.length,
+    gagnants, top3,
+    winRate: rate(gagnants, juges.length),
+    top3Rate: rate(top3, juges.length),
+  }
+}
+
+// Fiche complète d'un croisement à partir du disque : note Claude mise en cache
+// (nicks.json) + produits réels archivés. Renvoie null si le couple n'a NI note
+// NI produit connu (rien à montrer). Aucun réseau.
+export function buildNickFiche(key) {
+  if (!key) return null
+  const store = docGet('nicks.json', {})
+  const rating = store[key] || null
+  const analyses = readAllAnalyses()
+  const resultOf = (a) => getResult(a.date, a.reunion, a.course)
+  const stats = computeNickProduits(analyses, resultOf, key)
+  if (!rating && stats.n === 0) return null
+  // Libellés d'affichage : la note Claude conserve la casse d'origine ; à défaut
+  // on retombe sur les noms d'un produit, puis sur la clé normalisée.
+  const [kSire, kDam] = key.split('|')
+  const ex = stats.produits[0]
+  return {
+    key,
+    pere: rating?.pere || ex?.pere || kSire || null,
+    pereMere: rating?.pereMere || ex?.pereMere || kDam || null,
+    rating: rating
+      ? {
+          note: rating.note ?? null, terrain: rating.terrain || null,
+          distance: rating.distance || null, confiance: rating.confiance ?? null,
+          resume: rating.resume || null, evalueLe: rating.evalueLe || null,
+        }
+      : null,
+    ...stats,
+  }
+}
+
+// === « Ce que l'algo a raté » ===============================================
+// Diagnostic : la liste des courses jugées où le 1er choix de l'algo a MANQUÉ le
+// top-3, assortie d'une raison probable DÉDUITE DES SEULES DONNÉES ARCHIVÉES
+// (jamais inventée) — cote du choix, cote réelle du vainqueur, type d'algo.
+// FONCTION PURE. `limit` borne la liste retournée (les plus récents d'abord).
+const RAISONS = ['vainqueur-surprise', 'faux-favori', 'inedits', 'choix-peu-soutenu', 'course-ouverte']
+
+// Raison primaire d'un raté (un seul motif, par ordre de priorité explicatif).
+function raisonManque({ algo, pickCote, winnerCote }) {
+  if (winnerCote != null && winnerCote >= 10) return 'vainqueur-surprise'
+  if (pickCote != null && pickCote <= 3) return 'faux-favori'
+  if (algo === 'inedits') return 'inedits'
+  if (pickCote != null && pickCote >= 8) return 'choix-peu-soutenu'
+  return 'course-ouverte'
+}
+
+export function computeManques(analyses, resultOf, { limit = 50 } = {}) {
+  const liste = []
+  const parRaison = new Map(RAISONS.map((r) => [r, 0]))
+  let juges = 0
+  for (const a of analyses) {
+    const res = resultOf(a)
+    if (!res?.arrivee?.length) continue
+    const picks = (a.partants || []).filter((p) => p.score != null)
+    const best = picks[0]
+    if (!best) continue
+    juges++
+    const top3 = res.arrivee.slice(0, 3)
+    if (top3.includes(best.numPmu)) continue // le 1er choix a placé : pas un raté
+    const winner = res.arrivee[0]
+    const winnerPart = (a.partants || []).find((p) => p.numPmu === winner)
+    const winnerCote = res.gagnant?.[winner] ?? winnerPart?.cote ?? null
+    const raison = raisonManque({ algo: a.algo, pickCote: best.cote ?? null, winnerCote })
+    parRaison.set(raison, parRaison.get(raison) + 1)
+    liste.push({
+      date: a.date, reunion: a.reunion, course: a.course,
+      hippodrome: a.hippodrome || null, libelle: a.libelle || null, algo: a.algo,
+      pick: { numPmu: best.numPmu, nom: best.nom, cote: best.cote ?? null, score: best.score ?? null },
+      winner: { numPmu: winner, nom: winnerPart?.nom || null, cote: winnerCote },
+      arrivee: top3, raison,
+    })
+  }
+  liste.sort((x, y) =>
+    (y.date + String(y.reunion).padStart(2, '0') + String(y.course).padStart(2, '0'))
+      .localeCompare(x.date + String(x.reunion).padStart(2, '0') + String(x.course).padStart(2, '0'))
+  )
+  return {
+    n: liste.length,
+    juges,
+    liste: liste.slice(0, limit),
+    parRaison: RAISONS.map((r) => ({ raison: r, n: parRaison.get(r) })).filter((x) => x.n > 0),
+  }
+}
+
 const round2 = (x) => Math.round(x * 100) / 100
 
 // Lit toutes les analyses en cache sur disque (objets complets).
@@ -281,6 +408,7 @@ export function buildBilan() {
   return {
     ...computeBilan(analyses, resultOf),
     nicking: computeNicking(analyses, resultOf, buildNickOf()),
+    manques: computeManques(analyses, resultOf),
     analysees: analyses.length,
   }
 }

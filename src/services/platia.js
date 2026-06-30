@@ -25,6 +25,11 @@ export const getBilan = () => call('/api/platia/bilan')
 // archivées (ROI 1 € gagnant au rapport PMU réel). `min` = produits min. par étalon.
 export const getEtalons = (min) => call(`/api/platia/etalons${min ? `?min=${min}` : ''}`)
 
+// Fiche d'un croisement (« nicking ») : note Claude en cache + produits réels de
+// ce couple père × père de mère déjà passés dans les analyses, avec leur perf.
+export const getNickFiche = (sire, damsire) =>
+  call(`/api/platia/nick?sire=${encodeURIComponent(sire)}&damsire=${encodeURIComponent(damsire)}`)
+
 // « Nicking inversé » : notes de croisement (père × père de mère) DÉJÀ évaluées
 // pour une liste de couples { sire, damsire } — sert à repérer en amont, dans les
 // engagements, les chevaux au croisement favorable. Lecture cache-only (pas de Claude).

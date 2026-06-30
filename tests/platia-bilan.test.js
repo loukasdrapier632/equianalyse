@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { parseArrivee, gagnantRapports, buildResult } from '../server/platia/results.mjs'
-import { computeBilan, computeNicking } from '../server/platia/bilan.mjs'
+import { computeBilan, computeNicking, computeNickProduits, computeManques } from '../server/platia/bilan.mjs'
+import { nickKey } from '../server/platia/nicks.mjs'
 import { kellyFraction, valueBets } from '../server/platia/value.mjs'
 import { descenteCategorie, dynamiqueForme } from '../server/platia/criteres.mjs'
 
@@ -165,6 +166,113 @@ describe('computeNicking', () => {
     expect(r2.n).toBe(0)
     expect(r2.correlation).toBeNull()
     expect(r2.bins).toHaveLength(0)
+  })
+})
+
+// === bilan.mjs : computeNickProduits (fiche croisement) =====================
+describe('computeNickProduits', () => {
+  // Deux courses : le croisement Galileo × Danehill (n°1 puis n°3) gagne les deux.
+  const a1 = {
+    date: '2026-06-21', reunion: 1, course: 1, hippodrome: 'Deauville', libelle: 'Prix A',
+    partants: [
+      { numPmu: 1, nom: 'Alpha', pere: 'Galileo', pereMere: 'Danehill', mere: 'Rosa', cote: 4, score: 70 },
+      { numPmu: 2, nom: 'Beta', pere: 'Kendar', pereMere: 'Zorro', cote: 8 },
+    ],
+  }
+  const a2 = {
+    date: '2026-06-22', reunion: 2, course: 3, hippodrome: 'Vichy', libelle: 'Prix B',
+    partants: [
+      { numPmu: 3, nom: 'Gamma', pere: 'Galileo', pereMere: 'Danehill', mere: 'Lila', cote: 2, score: 80 },
+    ],
+  }
+  // a2 pas encore jugée (résultat absent) → produit listé mais non jugé.
+  const results = { '2026-06-21_1_1': { arrivee: [1, 2] } }
+  const resultOf = (a) => results[`${a.date}_${a.reunion}_${a.course}`] || null
+  const key = nickKey('Galileo', 'Danehill')
+  const r = computeNickProduits([a1, a2], resultOf, key)
+
+  it('ne retient que les produits du couple visé', () => {
+    expect(r.n).toBe(2) // Alpha + Gamma ; Beta (autre croisement) exclu
+    expect(r.produits.map((p) => p.nom).sort()).toEqual(['Alpha', 'Gamma'])
+  })
+  it('classe les produits du plus récent au plus ancien', () => {
+    expect(r.produits[0].nom).toBe('Gamma') // 22/06 avant 21/06
+  })
+  it('marque le rang d’arrivée et le statut jugé', () => {
+    const alpha = r.produits.find((p) => p.nom === 'Alpha')
+    expect(alpha).toMatchObject({ rang: 1, won: true, top3: true, juge: true })
+    const gamma = r.produits.find((p) => p.nom === 'Gamma')
+    expect(gamma).toMatchObject({ rang: null, won: false, juge: false }) // pas encore courue
+  })
+  it('agrège la réussite sur les seuls produits jugés', () => {
+    expect(r.juges).toBe(1)
+    expect(r.gagnants).toBe(1)
+    expect(r.winRate).toBe(1)
+  })
+})
+
+// === bilan.mjs : computeManques (ce que l'algo a raté) ======================
+describe('computeManques', () => {
+  const base = { hippodrome: 'Vichy', libelle: 'Prix', distance: 2000, terrain: 'bon' }
+  // 1er choix favori battu par un gros outsider → vainqueur-surprise.
+  const surprise = {
+    ...base, date: '2026-06-21', reunion: 1, course: 1, algo: 'conditions',
+    partants: [
+      { numPmu: 1, nom: 'Fav', score: 80, cote: 2.5 },
+      { numPmu: 2, nom: 'Outsider', score: 20, cote: 18 },
+      { numPmu: 3, nom: 'C', score: 15, cote: 6 },
+      { numPmu: 4, nom: 'D', score: 10, cote: 7 },
+    ],
+  }
+  // 1er choix à courte cote battu, vainqueur à cote moyenne → faux-favori.
+  const fauxFav = {
+    ...base, date: '2026-06-21', reunion: 1, course: 2, algo: 'handicap',
+    partants: [
+      { numPmu: 1, nom: 'Gros', score: 75, cote: 2 },
+      { numPmu: 2, nom: 'Lambda', score: 40, cote: 6 },
+      { numPmu: 5, nom: 'E', score: 20, cote: 5 },
+      { numPmu: 6, nom: 'F', score: 10, cote: 9 },
+    ],
+  }
+  // 1er choix dans le top-3 → PAS un raté (ne doit pas apparaître).
+  const ok = {
+    ...base, date: '2026-06-21', reunion: 1, course: 3, algo: 'conditions',
+    partants: [{ numPmu: 1, nom: 'Bon', score: 90, cote: 3 }, { numPmu: 2, nom: 'Z', score: 10, cote: 4 }],
+  }
+  const results = {
+    '2026-06-21_1_1': { arrivee: [2, 3, 4], gagnant: { 2: 18 } },
+    '2026-06-21_1_2': { arrivee: [2, 5, 6], gagnant: { 2: 6 } },
+    '2026-06-21_1_3': { arrivee: [1, 2], gagnant: { 1: 3 } },
+  }
+  const resultOf = (a) => results[`${a.date}_${a.reunion}_${a.course}`] || null
+  const m = computeManques([surprise, fauxFav, ok], resultOf)
+
+  it('ne liste que les top-3 manqués (exclut les réussites)', () => {
+    expect(m.juges).toBe(3)
+    expect(m.n).toBe(2)
+    expect(m.liste.some((x) => x.course === 3)).toBe(false)
+  })
+  it('attribue « vainqueur-surprise » quand l’outsider l’emporte', () => {
+    const x = m.liste.find((x) => x.course === 1)
+    expect(x.raison).toBe('vainqueur-surprise')
+    expect(x.winner).toMatchObject({ numPmu: 2, nom: 'Outsider', cote: 18 })
+    expect(x.pick).toMatchObject({ nom: 'Fav' })
+  })
+  it('attribue « faux-favori » quand le 1er choix à courte cote est battu', () => {
+    const x = m.liste.find((x) => x.course === 2)
+    expect(x.raison).toBe('faux-favori')
+  })
+  it('ventile le décompte par raison', () => {
+    expect(m.parRaison).toEqual(
+      expect.arrayContaining([
+        { raison: 'vainqueur-surprise', n: 1 },
+        { raison: 'faux-favori', n: 1 },
+      ])
+    )
+  })
+  it('respecte la limite de liste', () => {
+    expect(computeManques([surprise, fauxFav, ok], resultOf, { limit: 1 }).liste).toHaveLength(1)
+    expect(computeManques([surprise, fauxFav, ok], resultOf, { limit: 1 }).n).toBe(2) // n = total, pas tronqué
   })
 })
 
