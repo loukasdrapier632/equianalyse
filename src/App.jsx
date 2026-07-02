@@ -5,6 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx'
 import WatchlistPanel from './components/WatchlistPanel.jsx'
 import AlertsPanel from './components/AlertsPanel.jsx'
 import ReplayPanel from './components/ReplayPanel.jsx'
+import CommandPalette from './components/CommandPalette.jsx'
 import { Spinner } from './components/ui.jsx'
 import { load, prefetchAll } from './services/prefetch.js'
 import Today from './tabs/Today.jsx'
@@ -23,6 +24,7 @@ const Search = lazy(load.recherche)
 const HommeChevaux = lazy(load.hommeschevaux)
 const BaisseCote = lazy(load.baisses)
 const Racheter = lazy(load.racheter)
+const Malchance = lazy(load.malchance)
 const MaJournee = lazy(load.majournee)
 const PlatIA = lazy(load.platia)
 const Engagements = lazy(load.engagements)
@@ -31,7 +33,7 @@ const Papier = lazy(load.papier)
 const Journal = lazy(load.journal)
 const Data = lazy(load.data)
 
-const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, racheter: Racheter, majournee: MaJournee, platia: PlatIA, engagements: Engagements, media: Media, papier: Papier, journal: Journal, data: Data }
+const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, racheter: Racheter, malchance: Malchance, majournee: MaJournee, platia: PlatIA, engagements: Engagements, media: Media, papier: Papier, journal: Journal, data: Data }
 
 function Main() {
   const { tab, stack } = useApp()
@@ -65,6 +67,7 @@ export default function App() {
       <WatchlistPanel />
       <AlertsPanel />
       <ReplayPanel />
+      <CommandPalette />
     </AppProvider>
   )
 }

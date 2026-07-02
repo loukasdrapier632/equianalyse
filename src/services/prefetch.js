@@ -13,6 +13,7 @@ export const load = {
   hommeschevaux: () => import('../tabs/HommeChevaux.jsx'),
   baisses: () => import('../tabs/BaisseCote.jsx'),
   racheter: () => import('../tabs/Racheter.jsx'),
+  malchance: () => import('../tabs/Malchance.jsx'),
   majournee: () => import('../tabs/MaJournee.jsx'),
   platia: () => import('../tabs/PlatIA.jsx'),
   engagements: () => import('../tabs/Engagements.jsx'),

@@ -16,6 +16,7 @@ const TABS = [
   ['hommeschevaux', 'Homme/Chevaux', '👤'],
   ['baisses', 'Baisses', '📉'],
   ['racheter', 'À racheter', '⭐'],
+  ['malchance', 'Malchance', '🍀'],
   ['platia', 'Analyse IA', '🤖'],
   ['engagements', 'Engagements', '📋'],
   ['media', 'Média', '📰'],
@@ -93,6 +94,13 @@ export default function Nav() {
                   ⬇️<span className="hidden sm:inline ml-1">Installer</span>
                 </button>
               )}
+              <button
+                onClick={() => window.dispatchEvent(new Event('ea2:palette'))}
+                className="chip hidden md:inline-flex border border-white/30 text-white hover:bg-white/10"
+                title="Recherche rapide (Ctrl+K) : chevaux et onglets"
+              >
+                🔍 <span className="ml-1 opacity-75">Ctrl+K</span>
+              </button>
               <button
                 onClick={toggleTheme}
                 className="chip border border-white/30 text-white hover:bg-white/10"
