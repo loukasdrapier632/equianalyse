@@ -59,7 +59,16 @@ function RaceCard({ h, nom, expanded, loading, onToggle, onOpen }) {
 
   return (
     <div className={`rounded-xl border overflow-hidden transition ${expanded ? 'border-green' : 'border-line'}`}>
-      <button onClick={onToggle} className="w-full text-left px-3 py-2.5 flex items-start gap-3 hover:bg-green-soft/30 transition">
+      {/* div role=button (et non <button>) : la carte contient des PersonName qui
+          sont eux-mêmes des <button> — un bouton imbriqué est du HTML invalide
+          (warning React + clics erratiques selon le navigateur). */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onToggle}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle() } }}
+        className="w-full text-left px-3 py-2.5 flex items-start gap-3 hover:bg-green-soft/30 transition cursor-pointer"
+      >
         <div className="min-w-0 flex-1">
           <div className="text-xs text-muted">
             {h.fromIndex && <span title="Issue de l'index PMU (au-delà des 10 dernières de l'API)">📚 </span>}
@@ -81,7 +90,7 @@ function RaceCard({ h, nom, expanded, loading, onToggle, onOpen }) {
           <PlacePill pos={h.position} total={h.nbPartants} />
           <span className="text-muted text-xs">{expanded ? '▴' : '▾'}</span>
         </div>
-      </button>
+      </div>
       {expanded && (
         <div className="border-t border-line p-2 bg-page/30 space-y-2">
           <PastRaceField race={h} highlight={nom} />

@@ -1001,8 +1001,11 @@ app.get('/api/fg/classement/:type', async (req, res) => {
 // dates de clôture, monte). On retrouve l'id chiffré du cheval via la recherche
 // AJAX du site, puis on parse le tableau. Galop uniquement (FG ne couvre pas le trot).
 const fgDeent = (s) => String(s || '')
-  .replace(/&#0?39;/g, "'").replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n))
+  .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&apos;/g, "'").replace(/&amp;/g, '&').replace(/&euro;/g, '€')
   .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
+  .replace(/&eacute;/g, 'é').replace(/&egrave;/g, 'è').replace(/&agrave;/g, 'à').replace(/&ccedil;/g, 'ç')
 const fgText = (h) => fgDeent(String(h || '').replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim()
 const fgNorm = (s) => fgText(s).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]+/g, ' ').trim()
 

@@ -22,6 +22,7 @@ import RaceRating from './RaceRating.jsx'
 import { CourseCordesInner } from './CordesPanel.jsx'
 import RaceHistory from './RaceHistory.jsx'
 import CourseSummary from './CourseSummary.jsx'
+import Confrontations from './Confrontations.jsx'
 
 // Clé de comparaison souple d'un nom de jockey (accents/casse/ponctuation ignorés).
 const jockeyKey = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]/g, '')
@@ -360,6 +361,8 @@ export default function CourseView({ course }) {
       </div>
 
       {secs?.available && <Sectionnels data={secs} openHorse={openHorse} />}
+
+      {parts && <Confrontations parts={parts} course={course} openHorse={openHorse} />}
 
       <HippodromeStats hippodrome={course.hippodrome} distance={course.distance} />
 

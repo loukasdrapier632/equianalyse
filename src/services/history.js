@@ -1,11 +1,7 @@
 // Lecture de l'index d'historique PMU (table Supabase pmu_perf, alimentée par
 // server/indexer.mjs). Profondeur illimitée vs la fenêtre ~1 mois de Geny.
 // Lecture directe côté client via la clé anon (RLS = select public). 100 % réel.
-import { createClient } from '@supabase/supabase-js'
-
-const url = import.meta.env.VITE_SUPABASE_URL
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY
-const sb = url && key ? createClient(url, key, { auth: { persistSession: false } }) : null
+import { sb } from './supabase.js'
 
 export const historyConfigured = () => !!sb
 
@@ -65,6 +61,79 @@ export async function deepHistory(kind, pmuName, { galop = null } = {}) {
   // ouverte sans contexte (recherche/suivis) la famille est déduite de la + récente.
   perfs = filterHomonymFamily(kind, perfs, galop)
   return { available: true, perfs }
+}
+
+// Confrontations directes entre les partants du jour : retrouve dans l'index
+// toutes les courses passées où AU MOINS DEUX d'entre eux figuraient ensemble.
+// Une seule requête (.in sur cheval_norm) pour toute la course. Renvoie :
+//   meetings : rencontres passées (récentes d'abord), chevaux triés par rang ;
+//   duels    : bilans par paire (a devant b X fois, b devant a Y fois), les
+//              plus disputés d'abord. 100 % index PMU réel.
+export async function confrontations(names, { galop = null } = {}) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const norms = [...new Set((names || []).filter(Boolean).map(normName))]
+  if (norms.length < 2) return { available: true, meetings: [], duels: [] }
+  const { data, error } = await sb
+    .from('pmu_perf')
+    .select('date,r,c,hippodrome,distance,discipline,cheval,cheval_norm,rang,cote')
+    .in('cheval_norm', norms)
+    .order('date', { ascending: false })
+    .limit(8000)
+  if (error) return { available: false, reason: error.message }
+  return { available: true, ...buildConfrontations(data || [], { galop }) }
+}
+
+// Cœur pur (testable) : regroupe les lignes d'index par course passée et calcule
+// meetings + duels. `rows` = lignes pmu_perf des partants du jour.
+export function buildConfrontations(rows, { galop = null } = {}) {
+  // Écarte les homonymes de l'autre famille de discipline (cf. filterHomonymFamily).
+  if (galop != null) rows = rows.filter((x) => !x.discipline || isGalopDisc(x.discipline) === galop)
+
+  const byRace = new Map()
+  for (const x of rows) {
+    const k = `${x.date}|${x.r}|${x.c}`
+    if (!byRace.has(k)) byRace.set(k, [])
+    byRace.get(k).push(x)
+  }
+
+  const meetings = []
+  for (const rs of byRace.values()) {
+    const uniq = new Map() // 1 ligne par cheval (l'index ne double pas, ceinture)
+    for (const x of rs) if (!uniq.has(x.cheval_norm)) uniq.set(x.cheval_norm, x)
+    if (uniq.size < 2) continue
+    const runners = [...uniq.values()]
+      .sort((a, b) => (a.rang ?? 99) - (b.rang ?? 99))
+      .map((x) => ({ norm: x.cheval_norm, nom: x.cheval, rang: x.rang, cote: x.cote }))
+    meetings.push({
+      date: rs[0].date, hippodrome: rs[0].hippodrome,
+      distance: rs[0].distance, discipline: rs[0].discipline, runners,
+    })
+  }
+  meetings.sort((a, b) => (a.date < b.date ? 1 : -1))
+
+  // Bilans par paire : ne compte que les rencontres où LES DEUX ont un rang.
+  const duels = new Map()
+  const nameOf = new Map()
+  for (const m of meetings) {
+    const ranked = m.runners.filter((r) => r.rang != null)
+    for (const r of ranked) if (!nameOf.has(r.norm)) nameOf.set(r.norm, r.nom)
+    for (let i = 0; i < ranked.length; i++) {
+      for (let j = i + 1; j < ranked.length; j++) {
+        const devant = ranked[i], derriere = ranked[j] // runners déjà triés par rang
+        const k = [devant.norm, derriere.norm].sort().join('|')
+        const e = duels.get(k) || { wins: new Map(), total: 0 }
+        e.wins.set(devant.norm, (e.wins.get(devant.norm) || 0) + 1)
+        e.total++
+        duels.set(k, e)
+      }
+    }
+  }
+  const duelRows = [...duels.entries()].map(([k, e]) => {
+    const [na, nb] = k.split('|')
+    return { a: nameOf.get(na), b: nameOf.get(nb), aWins: e.wins.get(na) || 0, bWins: e.wins.get(nb) || 0, total: e.total }
+  }).sort((x, y) => y.total - x.total)
+
+  return { meetings, duels: duelRows }
 }
 
 // Stats d'un HIPPODROME depuis l'index : meilleurs jockeys/entraîneurs (par

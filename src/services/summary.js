@@ -3,12 +3,8 @@
 // n'appelle aucun LLM : elle lit seulement (clé anon, select public). Si Supabase
 // n'est pas configuré ou si le résumé n'existe pas encore → available:false →
 // la section est masquée proprement. 100 % conforme à « pas de coût token ».
-import { createClient } from '@supabase/supabase-js'
 import { pmuToIso } from '../utils/dates.js'
-
-const url = import.meta.env.VITE_SUPABASE_URL
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY
-const sb = url && key ? createClient(url, key, { auth: { persistSession: false } }) : null
+import { sb } from './supabase.js'
 
 export const summaryConfigured = () => !!sb
 

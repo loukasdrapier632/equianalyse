@@ -1,6 +1,7 @@
 // Base mémorielle locale de tous les chevaux rencontrés (alimentée par les
 // vraies données PMU au fil de la navigation). Jamais purgée pour les suivis.
 import { loadUser, saveUser } from './storage.js'
+import { localISO } from '../utils/dates.js'
 
 let db = loadUser('horsesDB', {})
 const listeners = new Set()
@@ -38,7 +39,7 @@ export function upsertHorse(nom, patch) {
   const key = (nom || '').toUpperCase().trim()
   if (!key) return
   const prev = db[key] || { nom: nom.trim(), coursesConnues: [] }
-  db[key] = { ...prev, ...patch, nom: prev.nom || nom.trim(), derniereVue: new Date().toISOString().slice(0, 10) }
+  db[key] = { ...prev, ...patch, nom: prev.nom || nom.trim(), derniereVue: localISO(0) }
   persist()
 }
 
@@ -54,7 +55,7 @@ export function indexParticipants(parts, ctx) {
       sexe: p.sexe || prev.sexe,
       entraineur: p.entraineur !== '—' ? p.entraineur : prev.entraineur,
       jockey: p.jockey !== '—' ? p.jockey : prev.jockey,
-      derniereVue: new Date().toISOString().slice(0, 10),
+      derniereVue: localISO(0),
       prochaineCourse: ctx?.future ? { date: ctx.pmuDate, R: ctx.R, C: ctx.C, hippodrome: ctx.hippodrome, heure: ctx.heure } : prev.prochaineCourse,
       perfCtx: { pmuDate: ctx.pmuDate, R: ctx.R, C: ctx.C },
     }

@@ -4,7 +4,7 @@
 // transformer le prono prévu en pari fictif réglé automatiquement. 100 % réel.
 import { useEffect, useState } from 'react'
 import { getProgramme, flattenProgramme, getParticipants, normParticipant, lbl, disciplineLabel } from '../services/pmu.js'
-import { isoToPmu, hhmm, raceStatus, frDate } from '../utils/dates.js'
+import { isoToPmu, hhmm, raceStatus, frDate, localISO } from '../utils/dates.js'
 import { cote as fmtCote, euros, metres } from '../utils/format.js'
 import { BET_DEFS, addBet } from '../services/journal.js'
 import { getPaper, setPaper, deletePaper, onPapierChange, papersForDate, paperFilled } from '../services/papier.js'
@@ -15,7 +15,7 @@ import { Spinner, ErrorBanner, EmptyState, Stars, HorseName, StatusChip } from '
 const MIN_PICKS = Object.fromEntries(BET_DEFS.map((d) => [d.type, d.picks]))
 
 export default function Papier() {
-  const [iso, setIso] = useState(() => new Date().toISOString().slice(0, 10))
+  const [iso, setIso] = useState(() => localISO(0))
   const pmuDate = isoToPmu(iso)
   const [prog, setProg] = useState(null)
   const [error, setError] = useState(null)

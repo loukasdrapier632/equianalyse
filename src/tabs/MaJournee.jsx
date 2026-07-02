@@ -5,15 +5,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getDigest } from '../services/platia.js'
 import { isSupported, getStatus, enable, disable, sendTest } from '../services/push.js'
-import { isoToPmu, frDate, fromPmuDate, hhmm } from '../utils/dates.js'
+import { isoToPmu, frDate, fromPmuDate, hhmm, localISO } from '../utils/dates.js'
 import { useApp } from '../components/AppContext.jsx'
 import { Spinner, ErrorBanner, EmptyState, Badge } from '../components/ui.jsx'
 
 const FAMILY_ICON = { plat: '🏇', trot: '🛺', obstacle: '🚧' }
-const isoOf = (offset) => {
-  const d = new Date(); d.setDate(d.getDate() + offset)
-  return d.toISOString().slice(0, 10)
-}
+const isoOf = (offset) => localISO(offset)
 
 export default function MaJournee() {
   const [offset, setOffset] = useState(0)

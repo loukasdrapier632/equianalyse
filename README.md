@@ -42,17 +42,20 @@ Pièges PMU connus (gérés dans `src/services/pmu.js`) :
   poids renormalisés sur les composantes disponibles), `horsesDB.js` (mémoire chevaux),
   `watchlist.js`, `journal.js` (paris fictifs réglés sur rapports réels), `ratings.js`,
   `odds.js` (mouvements de cotes), `storage.js` (adapter localStorage → Supabase plus tard)
-- `src/tabs/` — Aujourd'hui, Recherche, Journal, Archives, Data
-- `src/components/` — CourseView, HorseSheet (fiche style Equidia), ArchivedRace,
-  WatchlistPanel, RaceRating, charts Recharts
+- `src/tabs/` — Aujourd'hui, Ma journée, Recherche, Homme/Chevaux, Baisses,
+  À racheter, Malchance, Analyse IA (Plat IA), Engagements, Média, Papier,
+  Journal, Data
+- `src/components/` — CourseView (+ Confrontations directes via l'index PMU),
+  HorseSheet (fiche style Equidia), PersonSheet, ArchivedRace, WatchlistPanel,
+  CommandPalette (Ctrl+K), RaceRating, charts Recharts
 
-## Déploiement (prévu, pas encore fait)
+## Déploiement (FAIT — Render.com)
 
-Cible : **Render.com gratuit** + lien secret.
-1. Pousser sur un dépôt GitHub privé.
-2. Render → New Web Service → build `npm install && npm run build`, start `npm start`.
-3. Variable d'env `ACCESS_TOKEN=<chaîne secrète>` → accès via `https://…/?token=<chaîne>`.
-4. Données perso multi-appareils : brancher Supabase dans `src/services/storage.js`.
+Déployé sur **https://equianalyse.onrender.com** (plan gratuit, réveil ~30-60 s).
+- Accès par lien secret `?token=…` (env `ACCESS_TOKEN`, valeur hors git).
+- Chaque `git push origin main` (dépôt github.com/loukasdrapier632/equianalyse) redéploie.
+- Données perso multi-appareils : Supabase branché dans `src/services/storage.js`
+  (client unique partagé : `src/services/supabase.js`).
 
 ## Tests
 

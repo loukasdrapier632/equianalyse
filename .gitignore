@@ -3,3 +3,5 @@ dist/
 *.log
 .env*
 .claude/
+# Dossier personnel sans rapport avec l'app
+Preparation Physique/

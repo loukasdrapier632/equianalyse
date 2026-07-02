@@ -13,10 +13,11 @@ import {
 import { Section, Spinner, EmptyState, Badge, ErrorBanner } from '../components/ui.jsx'
 import { useApp } from '../components/AppContext.jsx'
 import { pct } from '../utils/format.js'
+import { localISO } from '../utils/dates.js'
 import { genererRecapPdf } from '../services/platiaPdf.js'
 import { FgReunionsBrowser } from '../components/FgEngages.jsx'
 
-const todayISO = () => new Date().toISOString().slice(0, 10)
+const todayISO = () => localISO(0)
 
 // Montant en euros avec décimales (les dividendes PMU tombent rarement rond).
 const eur = (n) =>

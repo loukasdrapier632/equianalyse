@@ -7,10 +7,11 @@
 import { useState } from 'react'
 import { Section } from '../components/ui.jsx'
 import { FgGroupRaces, FgReunionsBrowser } from '../components/FgEngages.jsx'
+import { localISO } from '../utils/dates.js'
 
-const todayISO = () => new Date().toISOString().slice(0, 10)
+const todayISO = () => localISO(0)
 // Demain par défaut : c'est là que le PMU n'a en général pas encore les partants.
-const tomorrowISO = () => new Date(Date.now() + 864e5).toISOString().slice(0, 10)
+const tomorrowISO = () => localISO(1)
 
 export default function Engagements() {
   const [vue, setVue] = useState('groupe') // 'groupe' | 'jour'

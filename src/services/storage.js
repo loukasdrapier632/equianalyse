@@ -1,14 +1,10 @@
 // Adapter de stockage des données personnelles (suivis, notes, journal, notations).
 // Écrit dans localStorage (synchrone/rapide) et réplique vers Supabase en arrière-plan.
 // syncFromSupabase() à appeler au démarrage pour rapatrier les données de tous les appareils.
-import { createClient } from '@supabase/supabase-js'
+import { sb } from './supabase.js'
 
 const PREFIX = 'ea2:user:'
 const TABLE = 'ea2_user_data'
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
-const sb = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
 
 // On n'autorise les ÉCRITURES cloud qu'APRÈS une première réconciliation réussie
 // (syncFromSupabase) : tant que le local peut être un sous-ensemble du cloud, le

@@ -1,5 +1,14 @@
 # EquiAnalyse v2 — Passation (état au 12/06/2026, soir)
 
+> **MAJ 03/07/2026** : l'app a beaucoup grandi depuis (13 onglets : Ma journée,
+> Homme/Chevaux, Baisses, À racheter, Malchance, Analyse IA/Plat IA, Engagements,
+> Média, Papier…, indexeur PMU → Supabase `pmu_perf`, push, PWA). Session du 03/07 :
+> client Supabase unifié (`src/services/supabase.js`), fix date locale (`localISO`,
+> fini le bug UTC après minuit), entités HTML FG décodées (`&euro;`), nouveau panneau
+> **⚔️ Confrontations directes** dans CourseView (index PMU, `buildConfrontations`
+> testé), **palette Ctrl+K** (chevaux + onglets), étoile Suivre dans Malchance.
+> Le §5 ci-dessous est en partie obsolète (Supabase branché, head-to-head fait).
+
 ## 0. Contexte machine (IMPORTANT)
 - **Le code vit dans `C:\Users\louka\EquiAnalyse-v2`** (PAS `D:\EquiAnalyse`, en lecture seule — toute commande doit faire `Set-Location C:\Users\louka\EquiAnalyse-v2` d'abord).
 - L'ancienne v1 (`C:\Users\louka\EquiAnalyse`) est conservée comme référence mais **ne plus y toucher**.
