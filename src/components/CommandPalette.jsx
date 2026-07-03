@@ -17,6 +17,7 @@ const TAB_ITEMS = [
   ['racheter', 'À racheter', '⭐'],
   ['malchance', 'Malchance', '🍀'],
   ['platia', 'Analyse IA', '🤖'],
+  ['debuts', 'Débuts', '🌱'],
   ['engagements', 'Engagements', '📋'],
   ['media', 'Média', '📰'],
   ['papier', 'Papier', '📝'],

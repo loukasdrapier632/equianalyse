@@ -25,6 +25,10 @@ export const getBilan = () => call('/api/platia/bilan')
 // archivées (ROI 1 € gagnant au rapport PMU réel). `min` = produits min. par étalon.
 export const getEtalons = (min) => call(`/api/platia/etalons${min ? `?min=${min}` : ''}`)
 
+// Radar « Débuts à fort potentiel » d'une date (ISO) : les inédits classés par
+// potentiel génétique (lignée + nicking + souche + étalon du moment).
+export const getDebuts = (date) => call(`/api/platia/debuts/${date}`)
+
 // Fiche d'un croisement (« nicking ») : note Claude en cache + produits réels de
 // ce couple père × père de mère déjà passés dans les analyses, avec leur perf.
 export const getNickFiche = (sire, damsire) =>

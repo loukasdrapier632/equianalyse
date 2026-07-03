@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { computeDecharges, handicapWeightRanks } from '../src/services/pmu.js'
-import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle, hippodromeAffinity, lastRunExcuse, debutVerdict } from '../src/services/stats.js'
+import { horseStats, preferredConditions, conditionVerdicts, classMove, engagementHandicap, terrainOutlook, unluckyRun, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, raceSpeed, runningStyle, aggregateStyle, hippodromeAffinity, lastRunExcuse, debutVerdict, careerSummary } from '../src/services/stats.js'
 
 describe('lastRunExcuse (« à pardonner » : incident à la dernière sortie)', () => {
   it('signale un incident en tête de musique (D/T/A/R)', () => {
@@ -24,6 +24,44 @@ describe('lastRunExcuse (« à pardonner » : incident à la dernière sortie)',
   it('renvoie null sur entrée vide', () => {
     expect(lastRunExcuse('')).toBeNull()
     expect(lastRunExcuse(null)).toBeNull()
+  })
+})
+
+describe('careerSummary (fratrie utérine : résumé de carrière index PMU)', () => {
+  const perfs = [
+    { rang: 5, distance: 1600, terrain: 'bon', hippodrome: 'DEAUVILLE', date: '2026-05-01' },
+    { rang: 1, distance: 2000, terrain: 'souple', hippodrome: 'CHANTILLY', date: '2026-06-10' },
+    { rang: 3, distance: 2100, terrain: 'très souple', hippodrome: 'CHANTILLY', date: '2026-06-20' },
+    { rang: null, distance: 1800, terrain: 'bon', hippodrome: 'VINCENNES', date: '2026-06-25' }, // non partant : ignoré
+  ]
+
+  it('résume volume, victoires et podiums (rang null ignoré)', () => {
+    const c = careerSummary(perfs)
+    expect(c.courses).toBe(3)
+    expect(c.wins).toBe(1)
+    expect(c.podiums).toBe(2)
+  })
+
+  it('retient la meilleure performance (plus petit rang)', () => {
+    const c = careerSummary(perfs)
+    expect(c.best.rang).toBe(1)
+    expect(c.best.hippodrome).toBe('CHANTILLY')
+  })
+
+  it('déduit distance et terrain de prédilection (là où ça place le plus)', () => {
+    const c = careerSummary(perfs)
+    // Deux podiums sur 2000-2400 m (2000 + 2100) → tranche préférée.
+    expect(c.distance.key).toBe('2000-2400 m')
+    // 2000 = souple, 2100 = « très souple » (famille lourd) → un podium chacun ;
+    // à égalité de podiums le premier rencontré l'emporte (souple).
+    expect(['souple', 'lourd']).toContain(c.terrain.key)
+  })
+
+  it('renvoie une carte vide sans aucune course courue', () => {
+    const c = careerSummary([{ rang: null, distance: 1600 }])
+    expect(c.courses).toBe(0)
+    expect(c.best).toBeNull()
+    expect(c.distance).toBeNull()
   })
 })
 

@@ -16,6 +16,7 @@ export const load = {
   malchance: () => import('../tabs/Malchance.jsx'),
   majournee: () => import('../tabs/MaJournee.jsx'),
   platia: () => import('../tabs/PlatIA.jsx'),
+  debuts: () => import('../tabs/Debuts.jsx'),
   engagements: () => import('../tabs/Engagements.jsx'),
   media: () => import('../tabs/Media.jsx'),
   papier: () => import('../tabs/Papier.jsx'),

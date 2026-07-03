@@ -5,13 +5,15 @@
 // rapports PMU réels (5 € par pari : simple gagnant, couplé gagnant/placé, trio).
 // L'analyse (synthèse Claude) ne tourne qu'en local ; les scores et le backtest
 // fonctionnent partout. 100 % données réelles, jamais de mock.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   getProgramme, getReunion, getAnalyse, postAnalyse, getSante, getBilan, getEtalons, getDigest, getNickFiche, getDamFiche,
   runBacktest, runBacktestOptimise, listReunions, listBacktestFilters, COTE_BANDS, BET_LINES, OPT_BET_LINES, OPT_POOL, STAKE,
 } from '../services/platia.js'
 import { Section, Spinner, EmptyState, Badge, ErrorBanner } from '../components/ui.jsx'
 import { useApp } from '../components/AppContext.jsx'
+import { deepHistory, historyConfigured } from '../services/history.js'
+import { careerSummary } from '../services/stats.js'
 import { pct } from '../utils/format.js'
 import { localISO } from '../utils/dates.js'
 import { genererRecapPdf } from '../services/platiaPdf.js'
@@ -1767,9 +1769,114 @@ function DamFicheModal({ nom, onClose }) {
                 </div>
               </div>
             )}
+
+            {/* Fratrie utérine : a priori direct sur les frères et sœurs de même mère */}
+            <FratrieTable produits={fiche.produits} />
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+// Tableau comparatif de la FRATRIE UTÉRINE (frères et sœurs de même mère) : pour
+// chaque produit de la poulinière, on va chercher sa carrière réelle dans l'index
+// PMU (deepHistory) et on la condense (careerSummary) en meilleure perf, distance
+// et terrain de prédilection — un a priori immédiat pour situer un jeune cheval
+// dans sa famille. Les produits « à venir » (jamais courus) sont listés à part.
+function FratrieTable({ produits }) {
+  const { openHorse } = useApp()
+  const [rows, setRows] = useState(null)
+
+  // Noms uniques des produits (une mère peut avoir plusieurs produits, chacun
+  // apparu plusieurs fois en analyse) ; on garde le père connu du 1er passage.
+  const siblings = useMemo(() => {
+    const m = new Map()
+    for (const p of produits || []) {
+      const k = (p.nom || '').toUpperCase().trim()
+      if (!k || m.has(k)) continue
+      m.set(k, { nom: p.nom, pere: p.pere || null })
+    }
+    return [...m.values()]
+  }, [produits])
+
+  useEffect(() => {
+    if (!historyConfigured() || siblings.length < 2) { setRows(null); return }
+    let dead = false
+    setRows(null)
+    // Concurrence limitée : quelques produits par mère, une requête index chacun.
+    ;(async () => {
+      const out = []
+      const queue = [...siblings]
+      const worker = async () => {
+        while (queue.length) {
+          const s = queue.shift()
+          try {
+            const res = await deepHistory('cheval', s.nom, { galop: true })
+            out.push({ ...s, career: res.available ? careerSummary(res.perfs) : null })
+          } catch { out.push({ ...s, career: null }) }
+        }
+      }
+      await Promise.all([worker(), worker(), worker()])
+      if (!dead) {
+        // Les meilleurs d'abord (meilleur rang obtenu), les inédits/jamais courus à la fin.
+        out.sort((a, b) => (a.career?.best?.rang ?? 99) - (b.career?.best?.rang ?? 99) || (b.career?.podiums ?? 0) - (a.career?.podiums ?? 0))
+        setRows(out)
+      }
+    })()
+    return () => { dead = true }
+  }, [siblings])
+
+  if (!historyConfigured() || siblings.length < 2) return null
+
+  const rangCls = (r) => (r == null ? 'text-muted' : r === 1 ? 'text-gold font-bold' : r <= 3 ? 'text-green font-semibold' : 'text-ink')
+  return (
+    <div>
+      <h4 className="mb-1 text-sm font-semibold text-green-deep">🧬 Fratrie utérine ({siblings.length})</h4>
+      <p className="mb-2 text-[11px] text-muted">
+        Frères et sœurs de même mère, carrière réelle reconstruite depuis l'index PMU — meilleure perf, distance et
+        terrain de prédilection (là où chacun place le plus). Un a priori direct pour situer un jeune cheval.
+      </p>
+      {!rows && <Spinner label="Reconstitution des carrières…" />}
+      {rows && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th className="th">Produit</th>
+                <th className="th text-center">Courses</th>
+                <th className="th text-center">Meilleure perf</th>
+                <th className="th">Distance préf.</th>
+                <th className="th">Terrain préf.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => {
+                const c = r.career
+                const courues = c && c.courses > 0
+                return (
+                  <tr key={`${r.nom}-${i}`} className="hover:bg-green-soft/40">
+                    <td className="td">
+                      <button className="font-semibold text-green hover:underline" onClick={() => openHorse?.(r.nom)}>{r.nom}</button>
+                      {r.pere && <span className="ml-1 text-[11px] font-normal text-muted">par {r.pere}</span>}
+                    </td>
+                    <td className="td text-center text-muted">
+                      {courues ? <>{c.courses}<span className="text-[11px]"> · {c.wins}v / {c.podiums}p</span></> : '—'}
+                    </td>
+                    <td className="td text-center">
+                      {courues && c.best
+                        ? <span className={rangCls(c.best.rang)}>{c.best.rang === 1 ? '1er' : `${c.best.rang}e`}{c.best.distance ? <span className="text-[11px] text-muted"> · {c.best.distance}m</span> : null}</span>
+                        : <span className="chip bg-page text-muted text-[11px]">inédit</span>}
+                    </td>
+                    <td className="td text-xs">{c?.distance ? `${c.distance.key}` : <span className="text-muted">—</span>}</td>
+                    <td className="td text-xs">{c?.terrain ? c.terrain.key : <span className="text-muted">—</span>}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }

@@ -66,6 +66,51 @@ const PATTERNS = [
 // enfermé », « jamais coincé ») : on ignore le match.
 const NEG_BEFORE = /\b(sans|pas|jamais|ni|non|nullement)['’ ]+(?:\S+['’ ]+){0,2}$/i
 
+// === Longueurs perdues estimées =============================================
+// On ne dispose PAS de la position exacte au moment de la gêne (le compte rendu
+// ne la chiffre pas) : on ESTIME l'ampleur du préjudice à partir de la nature des
+// incidents lus. Ordre de grandeur (en longueurs) par tournure — un départ manqué
+// ou une chute coûtent beaucoup plus qu'un tournant pris large. Valeurs assumées
+// comme une heuristique, jamais présentées comme une mesure.
+const LG_LABEL = {
+  'Chances perdues au départ': 6, 'Pris dans une chute': 6, 'Stoppé en plein effort': 5,
+  'Serré à la corde': 4, 'Départ raté': 4, 'Emmuré': 3.5, 'Bloqué': 3.5,
+  'Enfermé': 3, 'Mal parti': 3, 'Lancé trop tard': 3,
+  'Gêné': 2.5, 'Bousculé': 2.5, 'Heurté': 2.5, 'Ouverture trop tardive': 2.5, 'Sans ouverture': 2.5,
+  'Coincé': 2, 'Déséquilibré': 2, 'Trajectoire contrariée': 2, 'Englué dans le peloton': 2,
+  'À l’étroit': 2, 'Attendu le passage': 2, 'A dû attendre': 2, 'Temps perdu': 2,
+  'Contrarié': 1.5, 'Parcours difficile': 1.5, 'Parcours à l’extérieur': 1.5, 'Tournant large': 1.5,
+  'Terrain rendu': 1.5, 'Nez au vent': 1.5, 'Resté en suspension': 1.5, 'Cheval à terre sur le parcours': 1.5,
+}
+// Repli par catégorie si un label n'est pas explicitement cartographié.
+const LG_CAT = { incident: 2.5, parcours: 1.5, verdict: 1, finish: 0 }
+
+// Estime les longueurs perdues à partir des signaux retenus (hits de analyseComment).
+// L'incident principal domine ; les gênes additionnelles s'ajoutent en rendement
+// décroissant (une 2ᵉ gêne coûte moins qu'une première déjà encaissée). Un finish
+// fort / un verdict de rachat rehaussent l'estimation : le rang ment d'autant plus
+// et les longueurs perdues étaient récupérables. Renvoie 0 sans incident chiffrable.
+// FONCTION PURE & testable.
+export function estimateLengths(hits) {
+  const contrib = (hits || [])
+    .filter((h) => h.cat !== 'finish')
+    .map((h) => LG_LABEL[h.label] ?? LG_CAT[h.cat] ?? 1)
+    .sort((a, b) => b - a)
+  if (!contrib.length) return 0
+  let l = contrib[0]
+  for (let i = 1; i < contrib.length; i++) l += contrib[i] * (0.5 / i) // +50 %, +25 %, …
+  const finishBoost = hits.some((h) => h.cat === 'finish') ? 1.2 : 1
+  const verdictBoost = hits.some((h) => h.label === 'Rachat mérité') ? 1.15 : 1
+  return Math.round(l * finishBoost * verdictBoost * 2) / 2 // au demi-longueur
+}
+
+// Bande d'ampleur pour l'affichage (couleur + adjectif accordé au féminin « gêne »).
+export function lengthBand(l) {
+  if (l >= 5) return { key: 'lourd', label: 'lourde', cls: 'bg-rose-100 text-rose-800' }
+  if (l >= 2.5) return { key: 'net', label: 'nette', cls: 'bg-amber-100 text-amber-800' }
+  return { key: 'leger', label: 'légère', cls: 'bg-sky-100 text-sky-800' }
+}
+
 // Fusionne des plages [start, end) qui se chevauchent.
 function mergeRanges(ranges) {
   const merged = []
@@ -113,5 +158,5 @@ export function analyseComment(text) {
   const hits = [...byLabel.values()].sort((a, b) => b.w - a.w)
   const score = hits.reduce((s, h) => s + h.w, 0)
   const retenu = score >= 3 && hits.some((h) => h.cat !== 'finish')
-  return { score, hits, segments: toSegments(t, ranges), retenu }
+  return { score, hits, longueurs: estimateLengths(hits), segments: toSegments(t, ranges), retenu }
 }

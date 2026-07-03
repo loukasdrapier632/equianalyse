@@ -27,13 +27,14 @@ const Racheter = lazy(load.racheter)
 const Malchance = lazy(load.malchance)
 const MaJournee = lazy(load.majournee)
 const PlatIA = lazy(load.platia)
+const Debuts = lazy(load.debuts)
 const Engagements = lazy(load.engagements)
 const Media = lazy(load.media)
 const Papier = lazy(load.papier)
 const Journal = lazy(load.journal)
 const Data = lazy(load.data)
 
-const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, racheter: Racheter, malchance: Malchance, majournee: MaJournee, platia: PlatIA, engagements: Engagements, media: Media, papier: Papier, journal: Journal, data: Data }
+const TABS = { aujourdhui: Today, recherche: Search, hommeschevaux: HommeChevaux, baisses: BaisseCote, racheter: Racheter, malchance: Malchance, majournee: MaJournee, platia: PlatIA, debuts: Debuts, engagements: Engagements, media: Media, papier: Papier, journal: Journal, data: Data }
 
 function Main() {
   const { tab, stack } = useApp()

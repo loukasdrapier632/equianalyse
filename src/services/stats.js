@@ -511,3 +511,44 @@ export function musiqueScore(musique) {
   })
   return sum / weight
 }
+
+// --- Résumé de carrière (fratrie utérine) -------------------------------------
+// Condense les perfs d'index PMU d'un cheval (deepHistory : { rang, distance,
+// terrain, hippodrome, date }) en un a priori direct pour comparer des frères et
+// sœurs : volume, meilleure performance, tranche de distance et famille de terrain
+// de prédilection (celles qui rassemblent le plus de podiums). PURE & testable.
+export function careerSummary(perfs) {
+  const runs = (perfs || []).filter((h) => h.rang != null)
+  if (!runs.length) return { courses: 0, wins: 0, podiums: 0, best: null, distance: null, terrain: null, lastDate: null }
+  const wins = runs.filter((h) => h.rang === 1).length
+  const podiums = runs.filter((h) => h.rang <= 3).length
+  // Meilleure perf : plus petit rang ; à rang égal, la plus récente.
+  const best = [...runs].sort((a, b) => a.rang - b.rang || String(b.date || '').localeCompare(String(a.date || '')))[0]
+  // Prédilection : la clé (distance/terrain) qui rassemble le plus de podiums, à
+  // défaut le plus de courses ; on ne retient que ce qui a produit ≥ 1 top-3.
+  const prefBy = (keyFn) => {
+    const m = new Map()
+    for (const h of runs) {
+      const k = keyFn(h)
+      if (!k) continue
+      const e = m.get(k) || { key: k, courses: 0, podiums: 0 }
+      e.courses++
+      if (h.rang <= 3) e.podiums++
+      m.set(k, e)
+    }
+    const rows = [...m.values()].filter((r) => r.podiums > 0)
+    if (!rows.length) return null
+    rows.sort((a, b) => b.podiums - a.podiums || b.courses - a.courses)
+    return rows[0]
+  }
+  const lastDate = runs.map((h) => h.date).filter(Boolean).sort().slice(-1)[0] || null
+  return {
+    courses: runs.length,
+    wins,
+    podiums,
+    best: { rang: best.rang, hippodrome: best.hippodrome || null, distance: best.distance || null, date: best.date || null },
+    distance: prefBy((h) => distanceBucket(h.distance)),
+    terrain: prefBy((h) => { const f = terrainFamily(h.terrain); return f ? f.label.replace(/\bterrain\b/i, '').trim() : null }),
+    lastDate,
+  }
+}

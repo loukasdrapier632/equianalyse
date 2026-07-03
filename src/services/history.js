@@ -45,7 +45,7 @@ export async function deepHistory(kind, pmuName, { galop = null } = {}) {
   if (!col || !pmuName) return { available: false, reason: 'paramètres invalides' }
   const { data, error } = await sb
     .from('pmu_perf')
-    .select('date,r,c,hippodrome,discipline,distance,cheval,jockey,entraineur,rang,cote,nb_partants')
+    .select('date,r,c,hippodrome,discipline,distance,terrain,cheval,jockey,entraineur,rang,cote,nb_partants')
     .eq(col, normName(pmuName))
     .order('date', { ascending: false })
     .limit(5000)
@@ -53,7 +53,7 @@ export async function deepHistory(kind, pmuName, { galop = null } = {}) {
   let perfs = (data || []).map((r) => ({
     etat: 'PARTANT', rang: r.rang, date: r.date, r: r.r, c: r.c,
     hippodrome: r.hippodrome, distance: r.distance, discipline: r.discipline,
-    terrain: null, poids: null,
+    terrain: r.terrain ?? null, poids: null,
     cheval: r.cheval, jockey: r.jockey, entraineur: r.entraineur,
     cote: r.cote, nbPartants: r.nb_partants,
   }))

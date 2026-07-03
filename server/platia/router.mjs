@@ -15,6 +15,7 @@ import { DATA_DIR, diskGet } from './cache.mjs'
 import { buildDigest } from './digest.mjs'
 import { buildBilan, buildNickFiche, buildDamFiche } from './bilan.mjs'
 import { buildEtalons } from './etalons.mjs'
+import { buildDebuts } from './debuts.mjs'
 import { lookupNickRatings, nickKey } from './nicks.mjs'
 import { getResult, settleResult } from './results.mjs'
 
@@ -197,6 +198,19 @@ platiaRouter.get('/etalons', (req, res) => {
   try {
     const min = Number(req.query.min)
     res.json(buildEtalons(Number.isFinite(min) && min > 0 ? { minRunners: min } : undefined))
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) })
+  }
+})
+
+// Radar « Débuts à fort potentiel » d'une date : les INÉDITS classés par potentiel
+// génétique (lignée + nicking + souche + étalon du moment). Lit le cache disque
+// (analyses + nicks.json + dams.json), aucun appel réseau.
+platiaRouter.get('/debuts/:date', (req, res) => {
+  const { date } = req.params
+  if (!ISO.test(date)) return res.status(400).json({ error: 'date invalide' })
+  try {
+    res.json(buildDebuts(date))
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) })
   }

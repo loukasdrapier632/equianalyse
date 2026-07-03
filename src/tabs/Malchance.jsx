@@ -10,7 +10,7 @@ import {
   getProgramme, flattenProgramme, getCourse, getParticipants,
   normParticipant, parseArrivee, normRaceReport, disciplineLabel,
 } from '../services/pmu.js'
-import { analyseComment } from '../services/malchance.js'
+import { analyseComment, lengthBand } from '../services/malchance.js'
 import { toPmuDate, fromPmuDate, frDate } from '../utils/dates.js'
 import { metres } from '../utils/format.js'
 import { useApp } from '../components/AppContext.jsx'
@@ -87,7 +87,7 @@ export default function Malchance() {
               found.push({
                 course: c, num: p.num, nom: p.nom, cote: p.cote,
                 pos: order.get(p.num) ?? null, nbPartants: partants.length,
-                score: a.score, hits: a.hits, segments: a.segments,
+                score: a.score, longueurs: a.longueurs, hits: a.hits, segments: a.segments,
                 raceComment: report?.commentaire || null, runners,
               })
             }
@@ -96,9 +96,11 @@ export default function Malchance() {
         if (cancelRef.current) return
         done++
         setProgress({ done, total: courses.length })
-        // Tri : malchance la plus flagrante d'abord, puis les mieux cotés.
+        // Tri : plus de longueurs perdues estimées d'abord (préjudice le plus lourd),
+        // puis score de détection, puis les mieux cotés — pour hiérarchiser les rachats.
         setResults([...found].sort(
-          (a, b) => b.score - a.score || (a.cote ?? 999) - (b.cote ?? 999) || (a.pos ?? 99) - (b.pos ?? 99)
+          (a, b) => (b.longueurs ?? 0) - (a.longueurs ?? 0) || b.score - a.score ||
+            (a.cote ?? 999) - (b.cote ?? 999) || (a.pos ?? 99) - (b.pos ?? 99)
         ))
       }
     }
@@ -195,8 +197,10 @@ export default function Malchance() {
         🍀 <b>Malchance</b> = score de gêne calculé sur le compte rendu officiel d'après-course (rédigé par des
         professionnels qui visionnent le replay). <span className="chip bg-rose-100 text-rose-800 text-[10px]">rouge</span> incident
         subi · <span className="chip bg-amber-100 text-amber-800 text-[10px]">ambre</span> parcours défavorable ·{' '}
-        <span className="chip bg-sky-100 text-sky-800 text-[10px]">bleu</span> a fini fort. Clique ▶ pour vérifier au replay,
-        le nom pour ouvrir la fiche du cheval.
+        <span className="chip bg-sky-100 text-sky-800 text-[10px]">bleu</span> a fini fort. Le badge{' '}
+        <span className="chip bg-amber-100 text-amber-800 text-[10px]">≈ L perdues</span> est une <b>estimation</b> de
+        l'ampleur du préjudice (déduite de la nature des incidents, pas une mesure) qui classe les rachats du plus lésé
+        au moins lésé. Clique ▶ pour vérifier au replay, le nom pour ouvrir la fiche du cheval.
       </p>
     </div>
   )
@@ -267,6 +271,14 @@ function ResultsList({ results, openHorse, openCourse, openReplay, pmuDate }) {
 
             <div className="flex flex-wrap gap-1 mt-2">
               <Badge className="bg-green text-white" title="Score de malchance (somme des signaux)">🍀 {r.score}</Badge>
+              {r.longueurs > 0 && (
+                <Badge
+                  className={lengthBand(r.longueurs).cls}
+                  title="Longueurs perdues ESTIMÉES d'après la nature des incidents (heuristique, pas une mesure) — sert à hiérarchiser les rachats"
+                >
+                  ≈ {r.longueurs} L perdue{r.longueurs >= 2 ? 's' : ''}
+                </Badge>
+              )}
               {r.hits.map((h) => (
                 <Badge key={h.label} className={hitClass(h.w)}>{h.label}</Badge>
               ))}

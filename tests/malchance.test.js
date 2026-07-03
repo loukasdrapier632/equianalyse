@@ -1,7 +1,7 @@
 // Algorithme « Malchance » : détection de gêne dans les comptes rendus
 // officiels d'après-course (tournures réelles PMU/Geny).
 import { describe, it, expect } from 'vitest'
-import { analyseComment } from '../src/services/malchance.js'
+import { analyseComment, estimateLengths, lengthBand } from '../src/services/malchance.js'
 
 const labels = (a) => a.hits.map((h) => h.label)
 
@@ -115,5 +115,52 @@ describe('analyseComment', () => {
     expect(analyseComment('').retenu).toBe(false)
     expect(analyseComment(null).retenu).toBe(false)
     expect(analyseComment(undefined).score).toBe(0)
+  })
+
+  it('estime des longueurs perdues et les expose sur analyseComment', () => {
+    const a = analyseComment('A été gêné dans la ligne droite et a dû être repris.')
+    expect(a.longueurs).toBeGreaterThan(0)
+    // Un incident franc « Gêné » seul ≈ 2,5 L (barème LG_LABEL).
+    expect(a.longueurs).toBeCloseTo(2.5, 5)
+  })
+})
+
+describe('estimateLengths', () => {
+  it('renvoie 0 sans aucun incident chiffrable', () => {
+    expect(estimateLengths([])).toBe(0)
+    expect(estimateLengths([{ label: 'A fini fort', cat: 'finish' }])).toBe(0)
+  })
+
+  it('un départ manqué pèse plus qu’un tournant large', () => {
+    const depart = estimateLengths([{ label: 'Chances perdues au départ', cat: 'incident' }])
+    const tournant = estimateLengths([{ label: 'Tournant large', cat: 'parcours' }])
+    expect(depart).toBeGreaterThan(tournant)
+    expect(depart).toBeCloseTo(6, 5)
+  })
+
+  it('un finish fort rehausse l’estimation (rang qui ment)', () => {
+    const sansFinish = estimateLengths([{ label: 'Enfermé', cat: 'incident' }])
+    const avecFinish = estimateLengths([
+      { label: 'Enfermé', cat: 'incident' },
+      { label: 'A fini fort', cat: 'finish' },
+    ])
+    expect(avecFinish).toBeGreaterThan(sansFinish)
+  })
+
+  it('les gênes additionnelles s’ajoutent en rendement décroissant', () => {
+    const une = estimateLengths([{ label: 'Gêné', cat: 'incident' }])
+    const deux = estimateLengths([
+      { label: 'Gêné', cat: 'incident' },
+      { label: 'Sans ouverture', cat: 'parcours' },
+    ])
+    expect(deux).toBeGreaterThan(une)
+    // Gêné 2,5 + Sans ouverture 2,5 à moitié (1,25) = 3,75 → arrondi au demi = 4.
+    expect(deux).toBeCloseTo(4, 5)
+  })
+
+  it('classe l’ampleur en bandes cohérentes', () => {
+    expect(lengthBand(6).key).toBe('lourd')
+    expect(lengthBand(3).key).toBe('net')
+    expect(lengthBand(1.5).key).toBe('leger')
   })
 })
