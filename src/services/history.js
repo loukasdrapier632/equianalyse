@@ -45,13 +45,13 @@ export async function deepHistory(kind, pmuName, { galop = null } = {}) {
   if (!col || !pmuName) return { available: false, reason: 'paramètres invalides' }
   const { data, error } = await sb
     .from('pmu_perf')
-    .select('date,hippodrome,discipline,distance,cheval,jockey,entraineur,rang,cote,nb_partants')
+    .select('date,r,c,hippodrome,discipline,distance,cheval,jockey,entraineur,rang,cote,nb_partants')
     .eq(col, normName(pmuName))
     .order('date', { ascending: false })
     .limit(5000)
   if (error) return { available: false, reason: error.message }
   let perfs = (data || []).map((r) => ({
-    etat: 'PARTANT', rang: r.rang, date: r.date,
+    etat: 'PARTANT', rang: r.rang, date: r.date, r: r.r, c: r.c,
     hippodrome: r.hippodrome, distance: r.distance, discipline: r.discipline,
     terrain: null, poids: null,
     cheval: r.cheval, jockey: r.jockey, entraineur: r.entraineur,
@@ -61,6 +61,19 @@ export async function deepHistory(kind, pmuName, { galop = null } = {}) {
   // ouverte sans contexte (recherche/suivis) la famille est déduite de la + récente.
   perfs = filterHomonymFamily(kind, perfs, galop)
   return { available: true, perfs }
+}
+
+// Recherche un cheval par nom dans TOUT l'index PMU — même jamais croisé dans
+// l'app (à la France Galop). Via la RPC search_chevaux (supabase_horse_search.sql).
+// Renvoie { available, rows:[{nom,runs,wins,podiums,lastDate,lastHippodrome,
+// lastDiscipline,lastRang,entraineur}] } ; needsSetup si le SQL n'a pas été exécuté.
+export async function searchIndexHorses(q, limit = 12) {
+  if (!sb) return { available: false, reason: 'index PMU non configuré' }
+  const nq = normName(q)
+  if (nq.length < 3) return { available: true, rows: [] }
+  const { data, error } = await sb.rpc('search_chevaux', { q: nq, lim: limit })
+  if (error) return { available: false, reason: error.message, needsSetup: isMissingObject(error) }
+  return { available: true, rows: data || [] }
 }
 
 // Confrontations directes entre les partants du jour : retrouve dans l'index

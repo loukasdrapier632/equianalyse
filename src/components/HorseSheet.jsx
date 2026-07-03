@@ -10,6 +10,7 @@ import { turfoStats, bzhCourse, trackingData } from '../services/external.js'
 import { fgHorseEngagements } from '../services/engagements.js'
 import { horseStats, radarProfile, preferredConditions, conditionVerdicts, classMove, reductionKmSeconds, fmtReductionKm, trotSpeedIndex, aggregateStyle } from '../services/stats.js'
 import { euros, ordinal } from '../utils/format.js'
+import { isoToPmu } from '../utils/dates.js'
 import { useApp } from './AppContext.jsx'
 import { Section, Spinner, EmptyState, PosBadge, Badge, Casaque, PersonName, HorseName } from './ui.jsx'
 import { PositionsLine, Bars, ProfileRadar } from './charts.jsx'
@@ -70,15 +71,36 @@ export default function HorseSheet({ nom, perfCtx }) {
   const { pop, openHorse } = useApp()
   const mem = getHorse(nom)
   // Priorité : contexte explicite (clic depuis une course) > course finie connue
-  // (fiable pour l'historique) > dernier perfCtx mémorisé (peut être une course future).
-  const ctx = perfCtx || ctxFromKnownRace(mem) || mem?.perfCtx || null
+  // (fiable pour l'historique) > dernier perfCtx mémorisé (peut être une course future)
+  // > contexte reconstruit depuis l'index PMU (cheval jamais croisé localement).
+  const baseCtx = perfCtx || ctxFromKnownRace(mem) || mem?.perfCtx || null
+  const [idxCtx, setIdxCtx] = useState(null)
+  const ctx = baseCtx || idxCtx
 
   const [identity, setIdentity] = useState(null)
   const [history, setHistory] = useState(null)
   const [bzh, setBzh] = useState(null)
   const [loading, setLoading] = useState(!!ctx)
+  const [probing, setProbing] = useState(!baseCtx && historyConfigured())
   const [, force] = useState(0)
   useEffect(() => onWatchlistChange(() => force((x) => x + 1)), [])
+
+  // Cheval ouvert SANS contexte local (ex. trouvé via la recherche « index PMU
+  // complet ») : sa dernière course indexée fournit le pmuDate/R/C manquant →
+  // l'identité et l'historique réels PMU se chargent comme pour un cheval connu.
+  useEffect(() => {
+    setIdxCtx(null)
+    if (baseCtx || !historyConfigured()) { setProbing(false); return }
+    let dead = false
+    setProbing(true)
+    deepHistory('cheval', nom).then((res) => {
+      if (dead) return
+      const p = res.available ? (res.perfs || []).find((x) => x.date && x.r != null && x.c != null) : null
+      if (p) setIdxCtx({ pmuDate: isoToPmu(String(p.date).slice(0, 10)), R: p.r, C: p.c })
+      setProbing(false)
+    }).catch(() => !dead && setProbing(false))
+    return () => { dead = true }
+  }, [nom]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let dead = false
@@ -174,9 +196,10 @@ export default function HorseSheet({ nom, perfCtx }) {
             </div>
           </div>
           {loading && <Spinner label="Identité PMU…" />}
-          {!loading && !id && (
+          {!loading && !id && probing && <Spinner label="Recherche dans l'index PMU…" />}
+          {!loading && !id && !probing && (
             <div className="p-4 text-sm text-muted">
-              Identité indisponible : ce cheval n'a pas encore été croisé dans une course chargée.
+              Identité indisponible : ce cheval n'apparaît ni dans une course chargée, ni dans l'index PMU.
             </div>
           )}
           {id && (

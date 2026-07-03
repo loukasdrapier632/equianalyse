@@ -1,8 +1,10 @@
 // Recherche : autocomplétion sur la base mémorielle locale (chevaux réels
-// déjà croisés via PMU) + annuaire Geny des jockeys et entraîneurs.
+// déjà croisés via PMU) + TOUT l'index PMU Supabase (chevaux jamais croisés,
+// à la France Galop) + annuaire Geny des jockeys et entraîneurs.
 import { useEffect, useMemo, useState } from 'react'
 import { searchHorses, horseCount, onDbChange } from '../services/horsesDB.js'
 import { isFollowed } from '../services/watchlist.js'
+import { searchIndexHorses, historyConfigured } from '../services/history.js'
 import { genySearch } from '../services/external.js'
 import { getProgramme, flattenProgramme } from '../services/pmu.js'
 import { toPmuDate, fromPmuDate, frDate } from '../utils/dates.js'
@@ -40,7 +42,7 @@ export default function Search() {
 
       {q.length >= 2 && (
         <div className="card divide-y divide-line overflow-hidden">
-          {!results.length && <EmptyState icon="🔍" title="Aucun cheval trouvé" hint="Ce cheval n'a pas encore été croisé. Parcourez le programme du jour ou les archives pour enrichir la mémoire." />}
+          {!results.length && <EmptyState icon="🔍" title="Aucun cheval en mémoire locale" hint="Pas encore croisé dans l'app — la section « Tous les chevaux (index PMU) » ci-dessous cherche dans tout l'historique indexé." />}
           {results.map((h) => (
             <button
               key={h.nom}
@@ -60,12 +62,73 @@ export default function Search() {
         </div>
       )}
 
+      {q.length >= 3 && historyConfigured() && (
+        <IndexHorseResults q={q} exclude={new Set(results.map((h) => (h.nom || '').toUpperCase().trim()))} openHorse={openHorse} />
+      )}
+
       {q.length >= 2 && <HippoResults q={q} />}
 
       {q.length >= 3 && <PersonResults q={q} />}
 
       {q.length < 2 && count === 0 && (
         <EmptyState icon="🧠" title="La mémoire est vide" hint="Ouvrez l'onglet Aujourd'hui : les partants seront automatiquement indexés." />
+      )}
+    </div>
+  )
+}
+
+// Chevaux de TOUT l'index PMU (Supabase pmu_perf) : trouve un cheval jamais
+// croisé localement et ouvre sa fiche complète (identité + carrière reconstruites
+// depuis l'index, à la France Galop). Debounce pour ménager la RPC. Les noms déjà
+// listés en mémoire locale sont exclus (pas de doublon à l'écran).
+const dShort = (iso) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : null)
+
+function IndexHorseResults({ q, exclude, openHorse }) {
+  const [res, setRes] = useState(null)
+
+  useEffect(() => {
+    let dead = false
+    setRes(null)
+    const t = setTimeout(() => {
+      searchIndexHorses(q).then((d) => !dead && setRes(d))
+    }, 400)
+    return () => { dead = true; clearTimeout(t) }
+  }, [q])
+
+  const rows = (res?.rows || []).filter((r) => !exclude.has((r.nom || '').toUpperCase().trim()))
+  if (res?.available && !rows.length) return null
+  if (res && !res.available && !res.needsSetup) return null
+  return (
+    <div className="card overflow-hidden">
+      <div className="px-4 py-2 text-xs font-semibold text-muted uppercase border-b border-line">
+        Tous les chevaux (index PMU complet)
+      </div>
+      {!res && <Spinner label="Recherche dans l'index PMU…" />}
+      {res?.needsSetup && (
+        <EmptyState icon="🛠️" title="Index à préparer" hint="Exécute supabase_horse_search.sql dans Supabase (SQL Editor → Run) pour activer la recherche sur tout l'index." />
+      )}
+      {rows.length > 0 && (
+        <div className="divide-y divide-line">
+          {rows.map((h) => (
+            <button
+              key={h.nom}
+              onClick={() => openHorse(h.nom)}
+              className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-green-soft/50"
+            >
+              <span>🐎</span>
+              <span className="font-bold flex-1">
+                {h.nom} {isFollowed(h.nom) && <span className="text-gold">★</span>}
+              </span>
+              {h.entraineur && <span className="text-xs text-muted truncate max-w-[10rem]">{h.entraineur}</span>}
+              <span className="chip bg-page text-muted">{h.runs} crs · {h.wins} v.</span>
+              {dShort(h.lastDate) && (
+                <span className="chip bg-green-soft text-green">
+                  Dern. {dShort(h.lastDate)}{h.lastRang != null ? ` · ${h.lastRang === 1 ? '1er' : h.lastRang + 'e'}` : ''}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   )
